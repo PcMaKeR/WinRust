@@ -294,11 +294,21 @@ mod bar_tests {
         let key = |to: &str| super::WINX_KEYS[targets.iter().position(|&t| t == to).unwrap()];
         // the letters Windows' own Win+X menu uses
         for (to, k) in [("mblctr.exe", "b"), ("ms-settings:appsfeatures", "f"), ("powercfg.cpl", "o"), ("eventvwr.msc", "v"), ("ms-settings:about", "y"),
-            ("devmgmt.msc", "m"), ("ms-settings:network", "w"), ("diskmgmt.msc", "k"), ("compmgmt.msc", "g"), ("!term", "i"), ("taskmgr.exe", "t"),
+            ("devmgmt.msc", "m"), ("ms-settings:network", "w"), ("diskmgmt.msc", "k"), ("compmgmt.msc", "g"), ("!term", "i"), ("!termadmin", "a"), ("taskmgr.exe", "t"),
             ("ms-settings:", "n"), ("shell:MyComputerFolder", "e"), ("!run", "r"), ("!desktop", "d"), ("!sleep", "us"), ("!hibernate", "uh"),
             ("!restart", "ur"), ("!shutdown", "uu")]
         {
             assert_eq!(key(to), k, "{to}");
+        }
+    }
+
+    #[test]
+    fn win_x_labels_have_a_text_in_the_languages_without_a_column() {
+        use winrust_common::{Lang, tables::text};
+        for (_, en, ..) in super::WINX_TOOLS.iter().chain(super::WINX_POWER.iter()) {
+            for l in [Lang::Es, Lang::Tr, Lang::ZhTw, Lang::Uk] {
+                assert!(text(l, en).is_some(), "{en} shows in English in {l:?}");
+            }
         }
     }
 

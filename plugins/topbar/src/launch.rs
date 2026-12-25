@@ -48,16 +48,19 @@ pub(super) unsafe fn open_launcher() -> bool {
     true
 }
 
-/// Opens Windows Terminal when its app execution alias exists, falling back to PowerShell.
-pub(crate) unsafe fn open_terminal() {
+/// Windows Terminal when its app execution alias exists, else PowerShell.
+fn terminal_exe() -> String {
     let wt = std::env::var_os("LOCALAPPDATA")
         .map(|b| PathBuf::from(b).join(r"Microsoft\WindowsApps\wt.exe"))
         .filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| !m.is_dir())); // an app alias: is_file() cannot follow it
-    let target = match wt {
+    match wt {
         Some(p) => p.to_string_lossy().into_owned(),
         None => i18n::launch::system_program("powershell"),
-    };
-    open(&wide(&target));
+    }
+}
+
+pub(crate) unsafe fn open_terminal() {
+    open(&wide(&terminal_exe()));
 }
 
 /// Right-click menu of the Start button (Win+X): opens at screen x `cx`.
@@ -84,6 +87,7 @@ pub(super) unsafe fn start_menu(cx: i32) {
         let quiet = |c: &mut Command| { let _ = c.creation_flags(NO_WINDOW).spawn(); };
         match to {
             "!term" => open_terminal(),
+            "!termadmin" => fly::Launcher::File(wide(&terminal_exe())).launch(), // Windows asks first
             "!run" => run_box(),
             "!desktop" => winrust_common::desktop::toggle(),
             "!taskview" => keys(&[VK_LWIN, VK_TAB]), // virtual desktops (#83)
