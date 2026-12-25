@@ -1,6 +1,7 @@
 //! Install logic, shared by the window and the command line so both do exactly the same thing:
 //! process/registry helpers, the embedded payload, and one file per plugin with its install/uninstall pair.
 use crate::*;
+use winrust_common::proc::powershell;
 mod explorer;
 mod journal;
 mod put;
@@ -47,7 +48,8 @@ pub(crate) fn start_lnk(name: &str) -> PathBuf {
 }
 
 pub(crate) fn shortcut(lnk: &Path, target: &Path, args: &str) -> Result<(), String> {
-    run("powershell", &["-NoProfile", "-Command", &format!("$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}'); $s.TargetPath='{}'; $s.Arguments='{args}'; $s.Save()", lnk.display(), target.display())])
+    let q = |p: &Path| powershell::quote(&p.display().to_string());
+    run("powershell", &["-NoProfile", "-Command", &powershell::script(&format!("$s=(New-Object -ComObject WScript.Shell).CreateShortcut({}); $s.TargetPath={}; $s.Arguments={}; $s.Save()", q(lnk), q(target), powershell::quote(args)))])
 }
 
 pub(crate) fn log(s: &str) {
@@ -125,7 +127,7 @@ pub(crate) fn program_files() -> PathBuf {
 pub(crate) fn checkpoint() -> Result<(), String> {
     // a stuck System Restore must not hold the whole install (#331); powershell is left to finish on its own
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || tx.send(run("powershell", &["-NoProfile", "-Command", "Checkpoint-Computer -Description 'Plugin Launcher' -RestorePointType MODIFY_SETTINGS"])));
+    std::thread::spawn(move || tx.send(run("powershell", &["-NoProfile", "-Command", &powershell::script("Checkpoint-Computer -Description 'Plugin Launcher' -RestorePointType MODIFY_SETTINGS")])));
     rx.recv_timeout(std::time::Duration::from_secs(120)).unwrap_or_else(|_| Err("Checkpoint-Computer: > 120 s".into()))
 }
 

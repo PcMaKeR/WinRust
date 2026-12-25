@@ -41,7 +41,8 @@ fn run_address_cmd(h: HWND, raw: &str, dir: &Path) -> bool {
             return true;
         }
     }
-    let (verb, file, params) = (w("open"), w(exe), w(args));
+    let Some(file) = find_program(exe) else { return false };
+    let (verb, file, params) = (w("open"), w(&file.to_string_lossy()), w(args));
     let cwd_w = cwd.as_deref().map(|d| w(&d.to_string_lossy()));
     let mut sei: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
     sei.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
@@ -76,7 +77,8 @@ pub(super) fn open_path(h: HWND, p: PathBuf) {
             let _ = wm::NET.post(hw as isize, (request, p, result));
         });
     } else if this_pc(&p) || is_bin(&p) || sh::is_portable(&p) || zipx::split_zip(&p).is_some() || p.is_dir() || !run_address_cmd(h, &p.to_string_lossy(), &cur_dir()) {
-        load(h, p);
+        let sub = cur_dir().join(&p); // no program has this name: it can be a folder in the one on screen
+        load(h, if sub.is_dir() { sub } else { p });
     }
 }
 

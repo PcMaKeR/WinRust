@@ -680,6 +680,17 @@ mod tests {
         assert_eq!(found.len(), 3, "{found:?}");
         let two = found.iter().find(|p| p.ends_with("two.bin")).unwrap();
         assert_eq!(fs::read(d.join("back").join(two)).unwrap(), vec![7u8; 300_000]);
+        // a downloaded archive passes its mark on, and an entry cannot stand in for it
+        let (mark, zone) = ("[ZoneTransfer]\r\nZoneId=3\r\n", |p: &Path| PathBuf::from(format!("{}:Zone.Identifier", p.display())));
+        fs::write(zone(&a), mark).unwrap();
+        extract_one(&a, &d.join("marked")).unwrap();
+        let (plain, marked) = (d.join("back").join(two), d.join("marked").join(two));
+        assert!(fs::read(zone(&plain)).is_err() && fs::read_to_string(zone(&marked)).unwrap() == mark);
+        assert_eq!(fs::metadata(&marked).unwrap().modified().unwrap(), fs::metadata(&plain).unwrap().modified().unwrap());
+        let mut w = sevenz_rust2::ArchiveWriter::create(d.join("evil.7z")).unwrap();
+        w.push_archive_entry(sevenz_rust2::ArchiveEntry::new_file("a.exe:Zone.Identifier"), Some(&b"ZoneId=0"[..])).unwrap();
+        w.finish().unwrap();
+        assert!(extract_one(&d.join("evil.7z"), &d.join("evil")).is_err());
         let _ = fs::remove_dir_all(&d);
     }
 

@@ -1,4 +1,4 @@
-use crate::catalog::{BLOCK, Group, HOSTS_BEGIN, HOSTS_END, UPD_TASKS};
+use crate::catalog::{BLOCK, DEF_DIRS, Group, HOSTS_BEGIN, HOSTS_END, STEAM_DIR, UPD_TASKS};
 use std::{
     env,
     fs,
@@ -6,10 +6,16 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-use winrust_common::{reg, t};
+pub(crate) use winrust_common::proc::powershell::quote as psq;
+use winrust_common::{
+    journal::trust::{admin_owned, open_admin_only},
+    launch::system_program,
+    proc::powershell,
+    reg, t,
+};
 
 pub(crate) fn run(prog: &str, args: &[&str]) -> (bool, String) {
-    match Command::new(prog).args(args).output() {
+    match Command::new(system_program(prog)).args(args).output() {
         Ok(o) => (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned()),
         Err(e) => (false, e.to_string()),
     }
@@ -17,13 +23,8 @@ pub(crate) fn run(prog: &str, args: &[&str]) -> (bool, String) {
 
 pub(crate) fn ps(script: &str) -> (bool, String) {
     // -ErrorAction does not cover a missing cmdlet: without this the script goes on and exits 0
-    let script = format!("$ErrorActionPreference='Stop'; {script}");
+    let script = powershell::script(&format!("$ErrorActionPreference='Stop'; {script}"));
     run("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", &script])
-}
-
-/// A PowerShell single-quoted string.
-pub(crate) fn psq(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
 }
 
 /// Current start mode as `sc config` spells it. None = service missing, or boot/system driver (never touched).
@@ -56,6 +57,17 @@ pub(crate) fn undo_path(g: Group) -> PathBuf {
     PathBuf::from(env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".into())).join("winrust-debloat").join(g.file())
 }
 
+/// Lets only administrators write in the undo folder (its files are replayed elevated); an error when it is not theirs.
+pub(crate) fn lock_dir(dir: &Path) -> io::Result<()> {
+    if open_admin_only(dir).is_err() && admin_owned(dir) {
+        let d = dir.display().to_string();
+        // /grant:r keeps what anybody else was given by name, so that goes first
+        let _ = run("icacls.exe", &[&d, "/reset", "/Q"]);
+        let _ = run("icacls.exe", &[&d, "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX", "/Q"]);
+    }
+    open_admin_only(dir).map(drop)
+}
+
 pub(crate) fn hosts_path() -> PathBuf {
     PathBuf::from(env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())).join(r"System32\drivers\etc\hosts")
 }
@@ -86,23 +98,9 @@ pub(crate) fn has_winget() -> bool {
     run("where.exe", &["winget"]).0
 }
 
-/// Folders where a build or a game reads thousands of files: caches of cargo, rustup, npm, pip, NuGet, and game libraries.
+/// The folders of `DEF_DIRS` and the Steam libraries that exist here.
 pub(crate) fn defender_paths() -> Vec<String> {
-    let mut v = vec![];
-    if let Some(home) = env::var_os("USERPROFILE").map(PathBuf::from) {
-        for d in [".cargo", ".rustup", r".nuget\packages", r".gradle\caches", r".m2\repository"] {
-            v.push(home.join(d));
-        }
-    }
-    if let Some(la) = env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-        v.push(la.join("npm-cache"));
-        v.push(la.join(r"pip\cache"));
-        v.push(la.join(r"Yarn\Cache"));
-        v.push(la.join(r"pnpm\store"));
-    }
-    if let Some(pf) = env::var_os("ProgramFiles").map(PathBuf::from) {
-        v.push(pf.join("Epic Games"));
-    }
+    let mut v: Vec<PathBuf> = DEF_DIRS.iter().filter_map(|(var, dir)| Some(PathBuf::from(env::var_os(var)?).join(dir))).collect();
     v.extend(steam_libraries());
     // SteamPath is stored with forward slashes and in lower case: one spelling per folder
     let mut seen = std::collections::HashSet::new();
@@ -115,7 +113,7 @@ pub(crate) fn steam_libraries() -> Vec<PathBuf> {
     let vdf = fs::read_to_string(Path::new(root).join(r"steamapps\libraryfolders.vdf")).unwrap_or_default();
     let mut libs = vec![PathBuf::from(root)];
     libs.extend(parse_vdf_paths(&vdf).into_iter().map(PathBuf::from));
-    libs.into_iter().map(|l| l.join(r"steamapps\common")).collect()
+    libs.into_iter().map(|l| l.join(STEAM_DIR)).collect()
 }
 
 /// `"path"		"D:\\SteamLibrary"` lines of libraryfolders.vdf (backslashes are escaped there).

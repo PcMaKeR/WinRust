@@ -1,4 +1,4 @@
-use super::*; use super::inflate::{bad, inflate}; use super::write::{U32_MAX, from_dos, set_mtime}; use std::{fs, io::{self, BufWriter, Read, Seek, SeekFrom}, path::{Component, Path, PathBuf}, time::{UNIX_EPOCH}};
+use super::*; use super::inflate::{bad, inflate}; use super::out::room; use super::write::{U32_MAX, from_dos, set_mtime}; use std::{fs, io::{self, BufWriter, Read, Seek, SeekFrom}, path::{Path, PathBuf}, time::{UNIX_EPOCH}};
 // ---------- ZIP container: reading ----------
 
 use std::borrow::Cow;
@@ -130,24 +130,6 @@ pub(super) fn decode_name(b: &[u8], flags: u16, code_page: u32) -> Cow<'_, str> 
     }
 }
 
-/// The path of an entry under `out`, or None for one that would land outside it (zip-slip) or has no name.
-pub(super) fn safe_path(out: &Path, name: &str) -> Result<Option<PathBuf>, String> {
-    let mut p = out.to_path_buf();
-    let mut any = false;
-    for c in name.replace('\\', "/").split('/') {
-        match c {
-            "" | "." => continue,
-            ".." => return Err(format!("{name}: {}", winrust_common::t!("Имя ведёт за пределы папки", "the name leads out of the folder", zh: "路径超出目标文件夹", tw: "路徑超出目的資料夾", ja: "パスが展開先の外を指しています", pt: "Caminho fora da pasta de destino", cs: "Cesta vede mimo cílovou složku", es: "La ruta sale de la carpeta de destino", de: "Pfad außerhalb des Zielordners", fr: "Chemin hors du dossier cible", tr: "Yol hedef klasörün dışında", ko: "대상 폴더를 벗어난 경로", uk: "Шлях виходить за межі теки"))),
-            _ if Path::new(c).components().any(|k| !matches!(k, Component::Normal(_))) || c.contains(':') => return Err(format!("{name}: {}", winrust_common::t!("Неверное имя", "bad name", zh: "文件名无效", tw: "檔名無效", ja: "ファイル名が無効です", pt: "Nome inválido", cs: "Neplatný název", es: "Nombre no válido", de: "Ungültiger Name", fr: "Nom invalide", tr: "Geçersiz ad", ko: "잘못된 이름", uk: "Хибне ім’я"))),
-            _ => {
-                p.push(c);
-                any = true;
-            }
-        }
-    }
-    Ok(any.then_some(p))
-}
-
 /// One row of an archive browsed like a folder.
 pub struct Item {
     pub name: String,
@@ -230,8 +212,11 @@ fn extract_where(archive: &Path, out: &Path, pick: impl Fn(&str) -> Option<Strin
     let mut f = fs::File::open(archive).map_err(|e| e.to_string())?;
     let mut entries = vec![];
     central_directory(&mut f, |name, e| entries.push((name.into_owned(), e))).map_err(|e| e.to_string())?;
+    let size = entries.iter().filter(|(name, _)| pick(name).is_some()).fold(0u64, |n, (_, e)| n.saturating_add(e.usize));
+    room(out, size).map_err(|e| e.to_string())?;
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
-    total(entries.iter().filter(|(name, _)| pick(name).is_some()).map(|(_, e)| e.usize).sum());
+    total(size);
+    let zone = Zone::of(archive);
     let mut dirs = vec![];
     for (name, e) in entries {
         let Some(rel) = pick(&name) else { continue };
@@ -259,7 +244,9 @@ fn extract_where(archive: &Path, out: &Path, pick: impl Fn(&str) -> Option<Strin
             (Some(d), Some(n)) if path.is_file() => crate::jobs::free_name(d, &n.to_string_lossy(), false),
             _ => path,
         };
+        let damaged = || format!("{name}: {}", winrust_common::t!("Данные повреждены (не совпадает контрольная сумма или размер)", "the data is damaged (checksum or size differs)", zh: "数据已损坏（校验和或大小不符）", tw: "資料已損毀（總和檢查碼或大小不符）", ja: "データが破損しています（チェックサムまたはサイズが不一致）", pt: "Dados danificados (soma de verificação ou tamanho incorreto)", cs: "Poškozená data (nesouhlasí kontrolní součet nebo velikost)", es: "Datos dañados (suma de comprobación o tamaño distinto)", de: "Daten beschädigt (Prüfsumme oder Größe weicht ab)", fr: "Données endommagées (somme de contrôle ou taille incorrecte)", tr: "Veri bozuk (sağlama toplamı veya boyut farklı)", ko: "데이터 손상(체크섬 또는 크기 불일치)", uk: "Дані пошкоджено (контрольна сума або розмір не збігається)"));
         let mut w = BufWriter::with_capacity(1 << 20, fs::File::create(&path).map_err(ctx)?);
+        zone.mark(&path); // before the content: a file that turns out damaged stays on the disk too
         let src = io::BufReader::with_capacity(1 << 16, (&mut f).take(e.csize));
         let (crc, size) = match e.method {
             0 => {
@@ -279,7 +266,12 @@ fn extract_where(archive: &Path, out: &Path, pick: impl Fn(&str) -> Option<Strin
                 }
                 (crc, n)
             }
-            8 => inflate(src, &mut w, &mut step).map_err(ctx)?,
+            8 => {
+                let mut n = 0u64;
+                let r = inflate(src, &mut w, &mut |k| { n += k; n <= e.usize && step(k) });
+                if n > e.usize { return Err(damaged()); } // more than it said: a zip bomb would go on until the disk is full
+                r.map_err(ctx)?
+            }
             m => return Err(format!("{name}: {}", winrust_common::tf!("Метод сжатия {m} не поддерживается", "compression method {m} is not supported", zh: "不支持压缩方法 {m}", tw: "不支援壓縮方法 {m}", ja: "圧縮方式 {m} はサポートされていません", pt: "Método de compressão {m} não aceito", cs: "Metoda komprese {m} není podporována", es: "Método de compresión {m} no admitido", de: "Kompressionsmethode {m} wird nicht unterstützt", fr: "Méthode de compression {m} non prise en charge", tr: "{m} sıkıştırma yöntemi desteklenmiyor", ko: "압축 방식 {m}은 지원되지 않습니다", uk: "Метод стиснення {m} не підтримується"))),
         };
         let file = w.into_inner().map_err(|x| ctx(x.into_error()))?;
@@ -288,7 +280,7 @@ fn extract_where(archive: &Path, out: &Path, pick: impl Fn(&str) -> Option<Strin
         }
         drop(file);
         if crc != e.crc || size != e.usize {
-            return Err(format!("{name}: {}", winrust_common::t!("Данные повреждены (не совпадает контрольная сумма или размер)", "the data is damaged (checksum or size differs)", zh: "数据已损坏（校验和或大小不符）", tw: "資料已損毀（總和檢查碼或大小不符）", ja: "データが破損しています（チェックサムまたはサイズが不一致）", pt: "Dados danificados (soma de verificação ou tamanho incorreto)", cs: "Poškozená data (nesouhlasí kontrolní součet nebo velikost)", es: "Datos dañados (suma de comprobación o tamaño distinto)", de: "Daten beschädigt (Prüfsumme oder Größe weicht ab)", fr: "Données endommagées (somme de contrôle ou taille incorrecte)", tr: "Veri bozuk (sağlama toplamı veya boyut farklı)", ko: "데이터 손상(체크섬 또는 크기 불일치)", uk: "Дані пошкоджено (контрольна сума або розмір не збігається)")));
+            return Err(damaged());
         }
     }
     for (p, t) in dirs.into_iter().rev().filter_map(|(p, t)| Some((p, t?))) {

@@ -5,6 +5,8 @@
 //!   reg|<key>|<name>|<TYPE>|<data>  undo writes it back (reg add /t TYPE /d data)
 //!   svc|<name>|<mode>               undo: sc config <name> start= <mode>
 
+pub mod trust; // whether a file like this one was written by an administrator
+
 #[derive(Debug, PartialEq, Clone)]
 pub enum Entry {
     Reg { key: String, name: String, old: Option<(String, String)> },

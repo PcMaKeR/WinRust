@@ -177,10 +177,10 @@ fn try_create_kind(dir: &PathBuf, kind: &Kind) -> Result<String, String> {
 mod dialog;
 mod registry;
 pub(super) use dialog::add_type_dialog;
-pub(super) use registry::{add_type, normalize_ext};
+pub(super) use registry::{add_type, expand_env, normalize_ext};
 use registry::{scan_registry, template_path};
 #[cfg(test)]
-use registry::{expand_env, parse_action};
+use registry::parse_action;
 
 #[cfg(test)]
 mod tests {

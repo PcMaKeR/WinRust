@@ -209,12 +209,26 @@ mod tests {
 
     #[test]
     fn undo_refuses_what_debloat_never_changes() {
-        for ours in ["svc|DiagTrack|auto", r"reg|HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection|AllowTelemetry|-", r"task|\Adobe Acrobat Update Task", r"newtask|\WinRust\Update apps"] {
+        for ours in ["svc|DiagTrack|auto", r"reg|HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection|AllowTelemetry|-", r"task|\Adobe Acrobat Update Task", r"newtask|\WinRust\Update apps", r"mpx|path|c:\program files (x86)\steam\steamapps\common", "mpx|proc|cargo.exe", "hosts|block"] {
             assert!(known(&parse_undo_line(ours).unwrap()), "{ours}");
         }
-        for planted in ["svc|WinDefend|disabled", r"reg|HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System|EnableLUA|0", r"task|\Microsoft\x", r"newtask|\Microsoft\x"] {
+        for planted in ["svc|WinDefend|disabled", r"reg|HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System|EnableLUA|0", r"task|\Microsoft\x", r"newtask|\Microsoft\x", r"mpx|path|C:\Windows\Temp", "mpx|path|x\u{2019}; calc; \u{2019}", r"mpx|path|.cargo", "mpx|proc|x.exe"] {
             assert!(!known(&parse_undo_line(planted).unwrap()), "{planted}");
         }
+        // everything `--apply defender` records on this computer can be undone
+        for path in defender_paths() {
+            assert!(known(&parse_undo_line(&format!("mpx|path|{path}")).unwrap()), "{path}");
+        }
+    }
+
+    #[test]
+    fn undo_replays_nothing_from_a_file_that_others_could_have_written() {
+        let path = env::temp_dir().join(format!("winrust-planted-undo-{}", std::process::id()));
+        let undo = || undo_journal(&path, read_trusted(&path), |_| panic!("unexpected restore"));
+        fs::write(&path, "svc|DiagTrack|disabled\n").unwrap();
+        assert!(undo().is_err());
+        fs::remove_file(&path).unwrap();
+        assert!(undo().is_ok(), "no file: nothing to undo");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use super::*;
 use super::super::wintools_links::{self, WT_LINKS};
-use winrust_common::assoc::{WT_REPLACES, WT_TYPES};
+use winrust_common::{assoc::{WT_REPLACES, WT_TYPES}, proc::powershell};
 
 pub(crate) fn wt_dir() -> PathBuf {
     program_files().join("wintools")
@@ -49,13 +49,13 @@ fn wt_restore() -> Result<(), String> {
 
 fn wt_links(remove: bool) {
     let exe = wt_dir().join("wintools.exe");
-    let quote = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', "''"));
+    let quote = |p: &Path| powershell::quote(&p.display().to_string());
     for (i, (ru, en, tool)) in WT_LINKS.into_iter().enumerate() {
         let preferred = start_lnk(i18n::tables::extra(en, t!(ru, en)));
         let names = wintools_links::names(ru, en).into_iter().map(|n| quote(&start_lnk(n))).collect::<Vec<_>>().join(",");
         let script = format!("& {{\n{}\n}} {} '{tool}' {i} {} @({names}) ${remove}",
             include_str!("../wintools-link.ps1"), quote(&exe), quote(&preferred));
-        soft(en, run("powershell", &["-NoProfile", "-NonInteractive", "-Command", &script]));
+        soft(en, run("powershell", &["-NoProfile", "-NonInteractive", "-Command", &powershell::script(&script)]));
     }
 }
 

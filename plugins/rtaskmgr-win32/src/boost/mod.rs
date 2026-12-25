@@ -241,8 +241,7 @@ pub fn undo_all() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
-    use super::profiles::{GAME_PROCS, WORK_PROCS, admin_owned, profile_text};
+    use super::profiles::{GAME_PROCS, WORK_PROCS, profile_text};
 
     #[test]
     fn profile_file_round_trip() {
@@ -255,7 +254,6 @@ mod tests {
         assert_eq!(parse_profile(""), None);
         let written = profile_text(Id::Work, &["BITS"], &["\"a.exe\"".into()]);
         assert_eq!(parse_profile(&written), Some((Id::Work, vec!["BITS".into()], vec!["\"a.exe\"".into()])));
-        assert!(!admin_owned(Path::new(r"C:\no such file")));
     }
 
     #[test]

@@ -117,10 +117,9 @@ pub(super) fn typed_letter(h: HWND, what: &str, letter: char) -> bool {
 /// One Storage command; only numbers and a checked letter ever go into it.
 pub(super) fn storage(h: HWND, command: String) {
     use std::os::windows::process::CommandExt;
-    let script = format!("$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; try {{ {command} | Out-Null }} catch {{ [Console]::Out.Write($_.Exception.Message); exit 1 }}");
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let script = winrust_common::proc::powershell::script(&format!("$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; try {{ {command} | Out-Null }} catch {{ [Console]::Out.Write($_.Exception.Message); exit 1 }}"));
     // shortcut: the window waits for the command; move to a thread if a resize takes too long to sit through
-    let out = std::process::Command::new(format!(r"{root}\System32\WindowsPowerShell\v1.0\powershell.exe"))
+    let out = std::process::Command::new(winrust_common::launch::system_program("powershell"))
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .creation_flags(0x0800_0000)
         .output();

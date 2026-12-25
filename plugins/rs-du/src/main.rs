@@ -40,8 +40,28 @@ fn json_escape(s: &str) -> String {
     out
 }
 
+/// Whether `p` is a link or is reached through one (one that cannot be read counts too). `C:\Users` and the profile folders in it
+/// may be links: only an administrator can have moved those, everything below them is the user's to redirect.
+fn behind_link(p: &Path) -> bool {
+    let profile = |a: &Path| a.components().count() <= 4 && a.components().nth(2).is_some_and(|c| c.as_os_str().eq_ignore_ascii_case("Users"));
+    p.ancestors().any(|a| !profile(a) && a.symlink_metadata().map_or(true, |m| m.file_type().is_symlink()))
+}
+
+/// Holds `p` in place until the returned file is dropped: a folder with an open file in it can be neither renamed nor turned into a
+/// junction, and nor can the ones above it. None when it is behind a link: this process is elevated, and a junction in the
+/// user's own folders could send its deletes into Windows.
+fn pin(p: &Path) -> Option<fs::File> {
+    use std::{os::windows::fs::OpenOptionsExt, sync::atomic::{AtomicU32, Ordering::Relaxed}};
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
+    static N: AtomicU32 = AtomicU32::new(0);
+    let name = format!(".rs-du-{}-{}", std::process::id(), N.fetch_add(1, Relaxed));
+    let held = fs::OpenOptions::new().write(true).create_new(true).share_mode(0).custom_flags(FILE_FLAG_DELETE_ON_CLOSE).open(p.join(name)).ok()?;
+    (!behind_link(p)).then_some(held)
+}
+
 /// Empties a folder. Entries touched within `min_age` stay: running programs and installers still need them.
 fn wipe(p: &Path, min_age: std::time::Duration) {
+    let Some(_held) = pin(p) else { return };
     if let Ok(rd) = fs::read_dir(p) {
         for e in rd.flatten() {
             let q = e.path();
@@ -220,6 +240,25 @@ mod tests {
         wipe(&d, std::time::Duration::ZERO);
         assert!(d.is_dir() && dir_size(&d) == 0 && fs::read_dir(&d).unwrap().count() == 0);
         fs::remove_dir(&d).unwrap();
+    }
+
+    #[test]
+    fn wipe_stays_out_of_what_a_link_leads_to() {
+        let d = env::temp_dir().join(format!("rs-du-test-link-{}", std::process::id()));
+        let (target, link) = (d.join("target"), d.join("link"));
+        fs::create_dir_all(target.join("cache")).unwrap();
+        fs::write(target.join("cache/f"), "x").unwrap();
+        assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&target).output().unwrap().status.success());
+        wipe(&link, std::time::Duration::ZERO);
+        wipe(&link.join("cache"), std::time::Duration::ZERO);
+        assert!(target.join("cache/f").is_file());
+        // a folder that is being emptied, or one above it, cannot be swapped for a link meanwhile
+        let held = pin(&target.join("cache")).unwrap();
+        assert!(fs::rename(target.join("cache"), target.join("moved")).is_err() && fs::rename(&target, d.join("moved")).is_err());
+        drop(held);
+        wipe(&target, std::time::Duration::ZERO);
+        assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

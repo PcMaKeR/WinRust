@@ -46,8 +46,9 @@ pub(crate) fn profile_uninstall() -> Result<(), String> {
 
 /// Runs `script` in every shell. Only the first (always present) can fail the call: a missing pwsh is not an error.
 pub(crate) fn shells_run(script: &str) -> Result<(), String> {
-    let r = run(&winrust_common::launch::system_program(SHELLS[0]), &["-NoProfile", "-Command", script]);
-    let _ = run(&winrust_common::launch::system_program(SHELLS[1]), &["-NoProfile", "-Command", script]);
+    let script = winrust_common::proc::powershell::script(script);
+    let r = run(&winrust_common::launch::system_program(SHELLS[0]), &["-NoProfile", "-Command", &script]);
+    let _ = run(&winrust_common::launch::system_program(SHELLS[1]), &["-NoProfile", "-Command", &script]);
     r
 }
 

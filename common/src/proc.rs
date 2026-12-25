@@ -11,6 +11,8 @@ use windows_sys::Win32::{
     },
 };
 
+pub mod powershell; // for the few things only PowerShell can do: the text of an elevated command
+
 const _: () = assert!(size_of::<usize>() == 8, "the PEB offsets below are 64-bit"); // shortcut: x64 and ARM64 (same layout), add the x86 offsets if a 32-bit build appears
 
 #[link(name = "ntdll")]

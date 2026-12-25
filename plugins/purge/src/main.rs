@@ -7,7 +7,7 @@
 // users do not get them back) and the telemetry scheduled tasks. Never touched: the Store, Settings, the shell hosts,
 // runtimes and everything in PROTECTED. Reinstalling an app means Store or winget; deleted tasks do not come back.
 use std::{env, fs, io::Write, path::PathBuf, process::Command};
-use winrust_common::{t, tf};
+use winrust_common::{launch::system_program, proc::powershell, t, tf};
 
 /// Apps to remove: a package name starts with one of these (a name of 5+ letters without a dot also matches anywhere).
 const JUNK: &[&str] = &[
@@ -63,14 +63,14 @@ enum Item {
 }
 
 fn run(prog: &str, args: &[&str]) -> (bool, String) {
-    match Command::new(prog).args(args).output() {
+    match Command::new(system_program(prog)).args(args).output() {
         Ok(o) => (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned()),
         Err(e) => (false, e.to_string()),
     }
 }
 
 fn ps(script: &str) -> (bool, String) {
-    run("powershell", &["-NoProfile", "-NonInteractive", "-Command", script])
+    run("powershell", &["-NoProfile", "-NonInteractive", "-Command", &powershell::script(script)])
 }
 
 /// `appx|FullName|Name|NonRemovable` and `prov|PackageName|DisplayName` lines of the listing script.
@@ -155,8 +155,8 @@ fn apply(od: bool, edge: bool) -> Result<(), String> {
     };
     for i in found()? {
         match i {
-            Item::Appx { full, name } => did(tf!("приложение {name}", "app {name}", ja: "アプリ {name}", pt: "app {name}", zh: "应用 {name}", es: "aplicación {name}", de: "App {name}", fr: "application {name}", tr: "uygulama {name}", tw: "應用程式 {name}", uk: "програма {name}"), ps(&format!("Remove-AppxPackage -Package '{full}' -AllUsers -ErrorAction Stop")).0),
-            Item::Prov { pkg, name } => did(tf!("подготовлено {name}", "provisioned {name}", ja: "プロビジョニング {name}", pt: "provisionado {name}", zh: "预置应用 {name}", es: "en imagen {name}", de: "bereitgestellt {name}", fr: "application préinstallée {name}", tr: "ön yüklü {name}", tw: "預載應用程式 {name}", uk: "підготовлено {name}"), ps(&format!("Remove-AppxProvisionedPackage -Online -PackageName '{pkg}' -ErrorAction Stop")).0),
+            Item::Appx { full, name } => did(tf!("приложение {name}", "app {name}", ja: "アプリ {name}", pt: "app {name}", zh: "应用 {name}", es: "aplicación {name}", de: "App {name}", fr: "application {name}", tr: "uygulama {name}", tw: "應用程式 {name}", uk: "програма {name}"), ps(&format!("Remove-AppxPackage -Package {} -AllUsers -ErrorAction Stop", powershell::quote(&full))).0),
+            Item::Prov { pkg, name } => did(tf!("подготовлено {name}", "provisioned {name}", ja: "プロビジョニング {name}", pt: "provisionado {name}", zh: "预置应用 {name}", es: "en imagen {name}", de: "bereitgestellt {name}", fr: "application préinstallée {name}", tr: "ön yüklü {name}", tw: "預載應用程式 {name}", uk: "підготовлено {name}"), ps(&format!("Remove-AppxProvisionedPackage -Online -PackageName {} -ErrorAction Stop", powershell::quote(&pkg))).0),
         }
     }
     for t in TASKS.iter().filter(|t| task_exists(t)) {

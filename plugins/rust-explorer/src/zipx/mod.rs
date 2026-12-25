@@ -103,18 +103,20 @@ fn rev_bits(mut c: u32, n: u32) -> u32 {
 mod deflate;
 mod huffman;
 mod inflate;
+mod out;
 mod read;
 mod write;
 #[cfg(test)]
 use deflate::{deflate, CHUNK};
 #[cfg(test)]
 use inflate::{copy_match, inflate};
+pub(crate) use out::{Zone, safe_path};
 pub use read::{list_dir, split_zip, dos_to_filetime, extract, extract_some, extract_some_with};
 pub use write::{Prepared, prepare, Writer, dos_time};
 #[cfg(test)]
 use write::{set_mtime};
 #[cfg(test)]
-use read::{CP437_HIGH, decode_name, safe_path};
+use read::{CP437_HIGH, decode_name};
 
 #[cfg(test)]
 mod tests {
@@ -240,6 +242,8 @@ mod tests {
         assert!(safe_path(o, "a:b.txt").is_err());
         assert_eq!(safe_path(o, "/abs/ok.txt").unwrap(), Some(o.join("abs").join("ok.txt")));
         assert_eq!(safe_path(o, "").unwrap(), None);
+        assert!(safe_path(o, "a/NUL").is_err(), "a device, not a file");
+        assert_eq!(safe_path(o, "evil.exe. ").unwrap(), Some(o.join("evil.exe")), "the file Windows opens under that name");
         // a flipped byte in the data is caught by the checksum or by the decoder
         let d = tmp("bad");
         fs::write(d.join("a.txt"), sample(50_000, 8)).unwrap();
@@ -251,6 +255,48 @@ mod tests {
         fs::write(d.join("bad.zip"), b).unwrap();
         assert!(extract(&d.join("bad.zip"), &d.join("out"), |_| {}, |_| true).is_err());
         assert!(extract(&d.join("a.txt"), &d.join("out2"), |_| {}, |_| true).is_err(), "not an archive");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_archive_does_not_fill_the_disk() {
+        let d = tmp("bomb");
+        fs::write(d.join("a.bin"), vec![0u8; 8 << 20]).unwrap();
+        let mut w = Writer::new(fs::File::create(d.join("o.zip")).unwrap());
+        w.add_prepared(prepare("a.bin".into(), &d.join("a.bin")).unwrap()).unwrap();
+        w.finish().unwrap();
+        let mut b = fs::read(d.join("o.zip")).unwrap();
+        let cd = b.windows(4).rposition(|x| x == b"PK\x01\x02").unwrap();
+        b[cd + 24..cd + 28].copy_from_slice(&1000u32.to_le_bytes()); // says 1000 bytes, holds 8 MB
+        fs::write(d.join("bomb.zip"), b).unwrap();
+        assert!(extract(&d.join("bomb.zip"), &d.join("out"), |_| {}, |_| true).is_err());
+        assert!(fs::metadata(d.join("out/a.bin")).unwrap().len() < 2 << 20, "stopped soon after the size it gave");
+        assert!(out::room(&d.join("not/there/yet"), 1).is_ok() && out::room(&d, u64::MAX).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn what_comes_out_of_a_downloaded_archive_is_marked_too() {
+        let d = tmp("zone");
+        let zone = |p: PathBuf| fs::read_to_string(format!("{}:Zone.Identifier", p.display())).ok();
+        fs::write(d.join("f"), sample(5_000, 9)).unwrap();
+        set_mtime(&d.join("f"), UNIX_EPOCH + Duration::from_secs(1_600_000_000));
+        let mut w = Writer::new(fs::File::create(d.join("o.zip")).unwrap());
+        for n in ["dir/a.txt", "b.exe. "] {
+            w.add_prepared(prepare(n.into(), &d.join("f")).unwrap()).unwrap();
+        }
+        w.finish().unwrap();
+        let mark = "[ZoneTransfer]\r\nZoneId=3\r\n";
+        for (out, want) in [("plain", None), ("marked", Some(mark.to_string()))] {
+            if want.is_some() { fs::write(d.join("o.zip:Zone.Identifier"), mark).unwrap(); }
+            extract(&d.join("o.zip"), &d.join(out), |_| {}, |_| true).unwrap();
+            for n in ["dir/a.txt", "b.exe"] {
+                let f = d.join(out).join(n);
+                assert_eq!(fs::read(&f).unwrap(), sample(5_000, 9), "{out}/{n}");
+                assert_eq!(fs::metadata(&f).unwrap().modified().unwrap(), UNIX_EPOCH + Duration::from_secs(1_600_000_000), "{out}/{n}");
+                assert_eq!(zone(f), want, "{out}/{n}");
+            }
+        }
         let _ = fs::remove_dir_all(&d);
     }
 

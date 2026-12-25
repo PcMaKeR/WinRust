@@ -85,6 +85,24 @@ pub(crate) const UPD_TASKS: &[&str] = &[
 
 pub(crate) const WINGET_TASK: &str = r"\WinRust\Update apps";
 
+/// Folders where a build or a game reads thousands of files (caches of cargo, rustup, npm, pip, NuGet, and game libraries), each
+/// below the folder that the environment variable names. An undo file may name these and nothing else.
+pub(crate) const DEF_DIRS: &[(&str, &str)] = &[
+    ("USERPROFILE", ".cargo"),
+    ("USERPROFILE", ".rustup"),
+    ("USERPROFILE", r".nuget\packages"),
+    ("USERPROFILE", r".gradle\caches"),
+    ("USERPROFILE", r".m2\repository"),
+    ("LOCALAPPDATA", "npm-cache"),
+    ("LOCALAPPDATA", r"pip\cache"),
+    ("LOCALAPPDATA", r"Yarn\Cache"),
+    ("LOCALAPPDATA", r"pnpm\store"),
+    ("ProgramFiles", "Epic Games"),
+];
+
+/// The games in a Steam library, wherever that library is.
+pub(crate) const STEAM_DIR: &str = r"steamapps\common";
+
 pub(crate) const DEF_PROCS: &[&str] = &["cargo.exe", "rustc.exe"];
 
 pub(crate) const HOSTS_BEGIN: &str = "# >>> WinRust DNS block >>>";

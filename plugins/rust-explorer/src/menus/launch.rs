@@ -14,11 +14,8 @@ pub(crate) fn console_dir(dir: &Path) -> bool { dir.is_absolute() && dir.is_dir(
 /// each one goes outside the quotes as `^%`, so a folder named `%x%` is not expanded; /V:OFF keeps `!` plain.
 pub(crate) fn cmd_args(dir: &str) -> String { format!("/V:OFF /k pushd \"{}\"", dir.replace('%', "\"^%\"")) }
 
-/// PowerShell's command to go to `dir`: a single-quoted literal path, PowerShell's four single-quote characters doubled.
-pub(crate) fn ps_cd(dir: &str) -> String {
-    let q: String = dir.chars().flat_map(|c| if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') { vec![c, c] } else { vec![c] }).collect();
-    format!("Set-Location -LiteralPath '{q}'")
-}
+/// PowerShell's command to go to `dir`, whatever characters its name has.
+pub(crate) fn ps_cd(dir: &str) -> String { format!("Set-Location -LiteralPath {}", winrust_common::proc::powershell::quote(dir)) }
 
 const POWERSHELL: &str = r"WindowsPowerShell\v1.0\powershell.exe";
 
@@ -26,6 +23,27 @@ fn system32() -> Option<PathBuf> {
     let mut sys = [0u16; 260];
     let n = unsafe { windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(sys.as_mut_ptr(), 260) } as usize;
     (n > 0 && n < sys.len()).then(|| PathBuf::from(String::from_utf16_lossy(&sys[..n])))
+}
+
+/// The program a bare name means, as Run finds it: System32, Windows, PATH, then the names programs register for themselves.
+/// Never the folder on screen, where ShellExecute looks first: a `notepad.exe` dropped there must not start instead of the real one.
+pub(crate) fn find_program(name: &str) -> Option<PathBuf> {
+    let sys = system32();
+    let windows = sys.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+    let path = env::var_os("PATH").unwrap_or_default();
+    find_in(name, sys.into_iter().chain(windows).chain(env::split_paths(&path))).or_else(|| {
+        let own = |root: &str, ext: &str| winrust_common::reg::get_text(&format!(r"{root}\Software\Microsoft\Windows\CurrentVersion\App Paths\{name}{ext}"), "");
+        let exe = ["HKCU", "HKLM"].into_iter().find_map(|root| own(root, "").or_else(|| own(root, ".exe")))?;
+        Some(PathBuf::from(newfile::expand_env(exe.trim().trim_matches('"')))).filter(|p| p.is_absolute())
+    })
+}
+
+/// A relative entry of PATH is left out: it would mean the folder on screen.
+fn find_in(name: &str, dirs: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
+    let full = Path::new(name).extension().map(|_| "");
+    dirs.filter(|d| d.is_absolute())
+        .flat_map(|d| full.into_iter().chain([".com", ".exe", ".bat", ".cmd", ".lnk"]).map(move |ext| d.join(format!("{name}{ext}"))))
+        .find(|p| p.symlink_metadata().is_ok_and(|m| !m.is_dir())) // an app alias (wt.exe): is_file() is false for it
 }
 
 /// Windows PowerShell in `dir`.
@@ -148,6 +166,24 @@ mod launch_tests {
         assert_eq!(super::super::script_verbs(Path::new("x.ps1")), (false, true));
         assert_eq!(super::super::script_verbs(Path::new("x.exe")), (true, false));
         assert_eq!(super::super::script_verbs(Path::new("x.txt")), (false, false));
+    }
+    #[test]
+    fn a_bare_name_is_not_looked_up_in_the_folder_on_screen() {
+        let d = env::temp_dir().join(format!("rx-find-{}", std::process::id()));
+        for f in ["bin/tool", "bin/tool.cmd", "bin/tool.txt", "bin/dir.exe/x", "later/tool.exe", "later/dir.exe"] {
+            fs::create_dir_all(d.join(f).parent().unwrap()).unwrap();
+            fs::write(d.join(f), "").unwrap();
+        }
+        let find = |name: &str| find_in(name, [d.join("bin"), d.join("later")].into_iter());
+        assert_eq!(find("tool"), Some(d.join("bin").join("tool.cmd")), "a folder's program beats the next folder's");
+        assert_eq!(find("tool.exe"), Some(d.join("later").join("tool.exe")));
+        assert_eq!(find("dir"), Some(d.join("later").join("dir.exe")), "a folder is no program");
+        assert_eq!(find("tool.dll"), None);
+        let _ = fs::remove_dir_all(&d);
+        // tests run in the crate's folder, so a relative entry of PATH does lead to a file here
+        assert!(Path::new("src/main.rs").is_file() && find_in("main.rs", ["src".into(), ".".into()].into_iter()).is_none());
+        assert!(find_program("notepad").is_some_and(|p| p.to_string_lossy().to_lowercase().ends_with(r"\system32\notepad.exe")));
+        assert_eq!(find_program("rx-no-such-program"), None);
     }
     #[test]
     fn editor_gets_all_files_as_separate_arguments() {

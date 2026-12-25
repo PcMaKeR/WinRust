@@ -1,6 +1,6 @@
 use crate::catalog::{BLOCK, DEF_PROCS, Group, HOSTS_BEGIN, WINGET_TASK, regs, services, upd_services};
 use crate::probe::{
-    Val, defender_exclusions, defender_paths, has_winget, hosts_block, hosts_path, ps, psq,
+    Val, defender_exclusions, defender_paths, has_winget, hosts_block, hosts_path, lock_dir, ps, psq,
     read_hosts, reg_set, reg_val, run, start_mode, task_enabled, undo_path,
     updater_tasks, write_hosts,
 };
@@ -8,8 +8,12 @@ use std::{
     env,
     fs::{self, File, OpenOptions},
     io::{self, Write},
+    path::Path,
 };
 use winrust_common::{
+    journal::trust::{admin_owned, open_admin_only},
+    launch::system_program,
+    proc::powershell,
     t, tf,
     tweaks::{bg_regs, ntfs_regs, vbs_regs},
 };
@@ -152,11 +156,13 @@ fn apply_updaters(log: &mut Log) -> Result<u32, String> {
         // Nothing is looked up in folders the user can write (PATH, the WindowsApps alias, their PowerShell modules): a planted
         // winget.cmd there would run as administrator. winget.exe is taken from the installed package itself.
         let user = env::var(winrust_common::reg::SID_ENV).ok().filter(|s| winrust_common::reg::valid_sid(s)).map_or("([Security.Principal.WindowsIdentity]::GetCurrent().Name)".to_string(), |s| psq(&s));
-        let system32 = format!(r"{}\System32", env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
-        let upgrade = r"$env:PSModulePath=$PSHOME+'\Modules'; $p=Get-AppxPackage Microsoft.DesktopAppInstaller | Where-Object {$_.PackageFamilyName -eq 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe'} | Select-Object -First 1; & ($p.InstallLocation+'\winget.exe') upgrade --all --silent --accept-source-agreements --accept-package-agreements --disable-interactivity";
-        let conhost = psq(&format!(r"{system32}\conhost.exe"));
-        let argument = psq(&format!(r#"--headless {system32}\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -Command "{upgrade}""#));
-        let dir = psq(&system32);
+        // The installers winget starts get the normal PATH back.
+        let find = powershell::script("$p=Get-AppxPackage Microsoft.DesktopAppInstaller | Where-Object {$_.PackageFamilyName -eq 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe'} | Select-Object -First 1");
+        let upgrade = format!(r"$path=$env:Path; {find}; $env:Path=$path; & ($p.InstallLocation+'\winget.exe') upgrade --all --silent --accept-source-agreements --accept-package-agreements --disable-interactivity");
+        let conhost = system_program("conhost.exe");
+        let dir = psq(conhost.trim_end_matches(r"\conhost.exe"));
+        let conhost = psq(&conhost);
+        let argument = psq(&format!(r#"--headless {} -NoProfile -NonInteractive -Command "{upgrade}""#, system_program("powershell.exe")));
         let script = format!(
             "$a=New-ScheduledTaskAction -Execute {conhost} -WorkingDirectory {dir} -Argument {argument}; \
              $t=New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 12:00; \
@@ -219,19 +225,33 @@ fn apply_dns(log: &mut Log) -> Result<u32, String> {
     Ok(!ok as u32)
 }
 
+fn set_aside(path: &Path) -> io::Result<()> {
+    fs::rename(path, path.with_extension(std::process::id().to_string()))
+}
+
+/// The undo folder, made by an administrator and writable by administrators only. What another user put in its place (a folder, a
+/// junction) is moved aside, not taken over: they may hold it open and could give the rights back to themselves.
+fn own_dir(dir: &Path) -> io::Result<()> {
+    if !winrust_common::proc::elevated() {
+        return Err(io::Error::from_raw_os_error(5)); // access denied: what an ordinary user records here, undo would not trust
+    }
+    if !admin_owned(dir) {
+        if fs::symlink_metadata(dir).is_ok() {
+            set_aside(dir)?;
+        }
+        fs::create_dir(dir)?;
+    }
+    lock_dir(dir)
+}
+
 pub(crate) fn apply(g: Group) -> Result<(), String> {
     let path = undo_path(g);
     let dir = path.parent().unwrap();
-    // a junction put there by another user must not be followed (and re-permissioned below)
-    if fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
-        let _ = fs::remove_dir(dir);
-    }
-    fs::create_dir_all(dir).map_err(|e| tf!("не удалось создать {}: {e} (запустите от администратора)", "cannot create {}: {e} (run as admin)", ja: "{} を作成できません: {e} (管理者として実行してください)", pt: "não foi possível criar {}: {e} (execute como administrador)", zh: "无法创建 {}：{e}（请以管理员身份运行）", es: "no se puede crear {}: {e} (ejecuta como administrador)", de: "{} kann nicht erstellt werden: {e} (als Administrator ausführen)", fr: "impossible de créer {} : {e} (exécutez en tant qu’administrateur)", tr: "{} oluşturulamadı: {e} (yönetici olarak aç)", tw: "無法建立 {}：{e}（請以系統管理員身分執行）", uk: "не вдалося створити {}: {e} (запустіть від адміністратора)", dir.display()))?;
-    // only administrators may write here: the undo files are replayed elevated
-    let d = dir.display().to_string();
-    let _ = run("icacls.exe", &[&d, "/setowner", "*S-1-5-32-544", "/Q"]);
-    let _ = run("icacls.exe", &[&d, "/inheritance:r", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-545:(OI)(CI)RX", "/Q"]);
-    let f = OpenOptions::new().create(true).append(true).open(&path).map_err(|e| tf!("{}: {e}", "{}: {e}", ja: "{}: {e}", pt: "{}: {e}", zh: "{}: {e}", es: "{}: {e}", fr: "{} : {e}", tw: "{}：{e}", uk: "{}: {e}", path.display()))?;
+    // Lines that others could have written must not be replayed with ours. Judged before the folder is locked: that changes the file's rights too.
+    let planted = open_admin_only(&path).is_err_and(|e| e.kind() != io::ErrorKind::NotFound);
+    own_dir(dir).map_err(|e| tf!("не удалось создать {}: {e} (запустите от администратора)", "cannot create {}: {e} (run as admin)", ja: "{} を作成できません: {e} (管理者として実行してください)", pt: "não foi possível criar {}: {e} (execute como administrador)", zh: "无法创建 {}：{e}（请以管理员身份运行）", es: "no se puede crear {}: {e} (ejecuta como administrador)", de: "{} kann nicht erstellt werden: {e} (als Administrator ausführen)", fr: "impossible de créer {} : {e} (exécutez en tant qu’administrateur)", tr: "{} oluşturulamadı: {e} (yönetici olarak aç)", tw: "無法建立 {}：{e}（請以系統管理員身分執行）", uk: "не вдалося створити {}: {e} (запустіть від адміністратора)", dir.display()))?;
+    let clear = if planted && fs::symlink_metadata(&path).is_ok() { set_aside(&path) } else { Ok(()) };
+    let f = clear.and_then(|_| OpenOptions::new().create(true).append(true).open(&path)).map_err(|e| tf!("{}: {e}", "{}: {e}", ja: "{}: {e}", pt: "{}: {e}", zh: "{}: {e}", es: "{}: {e}", fr: "{} : {e}", tw: "{}：{e}", uk: "{}: {e}", path.display()))?;
     let mut log = Log(f);
     let result = (|| Ok::<u32, String>(match g {
         Group::Base => apply_services(&services(), &mut log)? + apply_regs(&regs(), &mut log)?,

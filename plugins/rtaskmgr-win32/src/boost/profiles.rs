@@ -1,6 +1,7 @@
 use crate::sys;
-use std::{fs, path::{Path, PathBuf}, ptr::null_mut};
+use std::{fs, path::PathBuf};
 use super::{Id, program_data};
+use winrust_common::journal::trust::admin_owned;
 
 // ---------- профили ----------
 
@@ -71,22 +72,6 @@ pub(super) fn profile_text(id: Id, svcs: &[&str], runs: &[String]) -> String {
 
 /// profile.txt лежит в ProgramData, где файл может создать любой, а мы по нему запускаем службы и программы от админа:
 /// верим только файлу, которым владеет администратор или SYSTEM (так создаёт его повышенный диспетчер).
-pub(super) fn admin_owned(path: &Path) -> bool {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::{
-        Foundation::LocalFree,
-        Security::{Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT}, IsWellKnownSid, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, WinBuiltinAdministratorsSid, WinLocalSystemSid},
-    };
-    let p: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    let (mut owner, mut sd): (PSID, PSECURITY_DESCRIPTOR) = (null_mut(), null_mut());
-    if unsafe { GetNamedSecurityInfoW(p.as_ptr(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &mut owner, null_mut(), null_mut(), null_mut(), &mut sd) } != 0 {
-        return false;
-    }
-    let ok = unsafe { IsWellKnownSid(owner, WinBuiltinAdministratorsSid) != 0 || IsWellKnownSid(owner, WinLocalSystemSid) != 0 };
-    unsafe { LocalFree(sd) };
-    ok
-}
-
 fn read_profile() -> Option<(Id, Vec<String>, Vec<String>)> {
     let f = profile_file();
     if !admin_owned(&f) {

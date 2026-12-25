@@ -18,7 +18,7 @@ mod schedule;
 mod shell;
 
 use autostart::{autostart, night_light_cmd, split_exe_command, startup_run};
-use overlay::{DesktopPolicy, bootstrap, overlay, replace_on};
+use overlay::{DesktopPolicy, overlay, replace_on};
 use shell::{find_exe, run_shell};
 use std::{os::windows::process::CommandExt, process::Command};
 use winrust_common::{reg, startup};
@@ -43,7 +43,7 @@ fn reg(args: &[&str]) -> Option<String> {
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let code = match a.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        [] => { if !bootstrap() { run_shell(); } 0 }
+        [] => { run_shell(); 0 }
         ["--overlay"] => { overlay(); 0 }
         ["--dry-run"] => {
             println!("{}", winrust_common::tf!("desktop policy: {:?}", "desktop policy: {:?}", tr: "masaüstü ilkesi: {:?}", tw: "桌面原則：{:?}", uk: "політика робочого столу: {:?}", es: "política del escritorio: {:?}", DesktopPolicy::new(replace_on(), reg::get_dword(r"HKCU\Software\rs-shell", "NativeDesktop") == Some(1))));

@@ -1,6 +1,6 @@
-use crate::catalog::{Group, UPD_TASKS, WINGET_TASK, regs, services, upd_services};
+use crate::catalog::{DEF_DIRS, DEF_PROCS, Group, STEAM_DIR, UPD_TASKS, WINGET_TASK, regs, services, upd_services};
 use crate::probe::{
-    hosts_path, ps, psq, read_hosts, reg_set, run, strip_block, undo_path,
+    hosts_path, lock_dir, ps, psq, read_hosts, reg_set, run, strip_block, undo_path,
     write_hosts,
 };
 use std::{
@@ -9,6 +9,7 @@ use std::{
     path::Path,
 };
 use winrust_common::{
+    journal::trust::open_admin_only,
     reg, t, tf,
     tweaks::{bg_regs, ntfs_regs, vbs_regs},
 };
@@ -119,7 +120,9 @@ pub(crate) fn known(entry: &UndoEntry<'_>) -> bool {
         UndoEntry::Registry { key, value, .. } => regs().into_iter().chain(ntfs_regs()).chain(bg_regs()).chain(vbs_regs()).any(|r| r.0.eq_ignore_ascii_case(key) && r.1.eq_ignore_ascii_case(value)),
         UndoEntry::EnableTask(name) => UPD_TASKS.iter().any(|p| name.to_lowercase().starts_with(&p.to_lowercase())),
         UndoEntry::DeleteTask(name) => name == WINGET_TASK,
-        UndoEntry::DefenderExclusion { .. } | UndoEntry::HostsBlock => true,
+        UndoEntry::DefenderExclusion { kind: "Path", value } => Path::new(value).is_absolute() && DEF_DIRS.iter().map(|d| d.1).chain([STEAM_DIR]).any(|dir| Path::new(value).ends_with(dir)),
+        UndoEntry::DefenderExclusion { value, .. } => DEF_PROCS.contains(&value),
+        UndoEntry::HostsBlock => true,
     }
 }
 
@@ -187,8 +190,16 @@ pub(crate) fn undo_journal(path: &Path, read: io::Result<String>, mut restore: i
     Ok(())
 }
 
+/// The text of an undo file that only administrators can have written: everyone may create files in ProgramData, and an older
+/// debloat left its folder open. The file is judged first, as it stands: locking the folder changes the file's rights too.
+pub(crate) fn read_trusted(path: &Path) -> io::Result<String> {
+    let file = open_admin_only(path)?;
+    lock_dir(path.parent().unwrap())?;
+    io::read_to_string(file)
+}
+
 pub(crate) fn undo(g: Group) -> Result<(), String> {
     let path = undo_path(g);
-    undo_journal(&path, fs::read_to_string(&path), restore_entry)
+    undo_journal(&path, read_trusted(&path), restore_entry)
 }
 
