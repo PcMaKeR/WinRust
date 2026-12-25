@@ -154,6 +154,28 @@ fn names_times_and_hard_links() {
 }
 
 #[test]
+fn files_from_a_downloaded_archive_are_marked_as_downloaded() {
+    let d = dir("zone");
+    let mark = "[ZoneTransfer]\r\nZoneId=3\r\n";
+    let zone = |p: &Path| fs::read_to_string(format!("{}:Zone.Identifier", p.display())).ok();
+    fs::write(d.join("t.tar"), tar(&[(b"sub/", b'5', b"", b""), (b"sub/a.exe", b'0', b"", b"data"), (b"b.exe", b'1', b"sub/a.exe", b""), (b"a.exe:Zone.Identifier", b'0', b"", b"ZoneId=0")])).unwrap();
+    fs::write(d.join("r.rar"), rar5(&[("a.exe", b"data"), ("sub/empty.exe", b"")])).unwrap();
+    for want in [None, Some(mark)] {
+        for name in ["t.tar", "r.rar"] {
+            let (archive, out) = (d.join(name), d.join(format!("{name}-{}", want.is_some())));
+            if want.is_some() { fs::write(format!("{}:Zone.Identifier", archive.display()), mark).unwrap(); }
+            run(&archive, &out).unwrap();
+            assert!(files(&out).len() >= 2);
+            for f in files(&out) { assert_eq!(zone(&out.join(&f)).as_deref(), want, "{name}: {f}"); }
+        }
+    }
+    let file = d.join("t.tar-true/sub/a.exe");
+    assert_eq!(fs::read(&file).unwrap(), b"data");
+    assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), UNIX_EPOCH + Duration::from_secs(1_000_000_000));
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
 fn nothing_lands_outside_the_folder() {
     let d = dir("hostile");
     let out = d.join("in/out");
