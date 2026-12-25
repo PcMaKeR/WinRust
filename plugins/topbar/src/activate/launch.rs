@@ -102,7 +102,8 @@ pub(super) unsafe fn activate_app(aumid: &str) -> bool {
 
 /// What an elevated bar has a `topbar` with the desktop user's token do, because what is started there must not get the bar's
 /// admin rights: `--activate <app id>` starts a Store app, `--run` shows the Run box, `--admin <app> <arguments>` starts an app
-/// as administrator, after Windows has asked. Gives whether it was done; None = the arguments ask for something else.
+/// as administrator and `--other-user` as another user, after Windows has asked. Gives whether it was done; None = the
+/// arguments ask for something else.
 pub(crate) unsafe fn helper(args: &[String]) -> Option<bool> {
     let com = || unsafe { _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     if let Some(id) = activate_request(args) {
@@ -116,9 +117,10 @@ pub(crate) unsafe fn helper(args: &[String]) -> Option<bool> {
             run_here();
             Some(true)
         }
-        [_, flag, app, args] if flag == "--admin" => {
+        [_, flag, app, args] => {
+            let verb = fly::LaunchVerb::of(flag)?;
             com();
-            Some(fly::Launcher::ask(app, args))
+            Some(fly::Launcher::ask(verb, app, args))
         }
         _ => None,
     }

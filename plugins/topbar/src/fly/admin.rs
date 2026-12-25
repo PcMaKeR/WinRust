@@ -10,7 +10,7 @@ use windows::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum LaunchVerb {
+pub(crate) enum LaunchVerb {
     Admin,
     DifferentUser,
 }
@@ -21,6 +21,18 @@ impl LaunchVerb {
             Self::Admin => windows::core::w!("runas"),
             Self::DifferentUser => windows::core::w!("runasuser"),
         }
+    }
+
+    /// What asks the helper for it (see `Launcher::launch_with`).
+    fn flag(self) -> &'static str {
+        match self {
+            Self::Admin => "--admin",
+            Self::DifferentUser => "--other-user",
+        }
+    }
+
+    pub(crate) fn of(flag: &str) -> Option<Self> {
+        [Self::Admin, Self::DifferentUser].into_iter().find(|v| v.flag() == flag)
     }
 }
 
@@ -131,10 +143,11 @@ impl Launcher {
     }
 
     /// An elevated bar's own `runas` starts the app without a question, and any program of the user can change what a shortcut
-    /// in Start or a pin points at. So `topbar --admin` asks with the user's token: Windows then shows its prompt.
+    /// in Start or a pin points at, or what the verb of a program runs. So `topbar --admin` or `--other-user` asks with the
+    /// user's token: Windows then shows its prompt.
     fn launch_with(self, verb: LaunchVerb) {
         close();
-        if verb != LaunchVerb::Admin || !winrust_common::proc::elevated() {
+        if !winrust_common::proc::elevated() {
             return self.run(verb);
         }
         let (app, args) = match &self {
@@ -144,15 +157,15 @@ impl Launcher {
         };
         unsafe { AllowSetForegroundWindow(u32::MAX) }; // ASFW_ANY: the prompt has to come to the front
         if let Ok(exe) = std::env::current_exe() {
-            winrust_common::launch::executable_args(&exe, &["--admin", &app, args]);
+            winrust_common::launch::executable_args(&exe, &[verb.flag(), &app, args]);
         }
     }
 
-    /// The other half of `launch_with`, in the helper. false = the app cannot be started as administrator.
-    pub(crate) fn ask(app: &str, args: &str) -> bool {
+    /// The other half of `launch_with`, in the helper. false = the app cannot be started that way.
+    pub(crate) fn ask(verb: LaunchVerb, app: &str, args: &str) -> bool {
         match Self::for_app(wide(app), app) {
-            Some(Self::Terminal(family, _)) => Self::Terminal(family, args.to_string()).run(LaunchVerb::Admin),
-            Some(app) => app.run(LaunchVerb::Admin),
+            Some(Self::Terminal(family, _)) => Self::Terminal(family, args.to_string()).run(verb),
+            Some(app) => app.run(verb),
             None => return false,
         }
         true
@@ -250,6 +263,14 @@ mod tests {
         assert_eq!(terminal("other!App", path), None);
         assert_eq!(terminal("", r"c:\bin\windowsterminal.exe"), None);
         assert_eq!(terminal("", &path.replace("8wekyb3d8bbwe", "other")), None);
+    }
+
+    #[test]
+    fn the_helper_knows_each_verb_by_its_flag() {
+        for verb in [LaunchVerb::Admin, LaunchVerb::DifferentUser] {
+            assert_eq!(LaunchVerb::of(verb.flag()), Some(verb));
+        }
+        assert_eq!(LaunchVerb::of("--run"), None);
     }
 
     #[test]

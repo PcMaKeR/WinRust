@@ -38,7 +38,7 @@ pub(crate) unsafe fn apply_main_scale(s: f32) -> bool {
 
 pub(super) fn run() {
     unsafe {
-        // `topbar --activate|--run|--admin`: the short-lived helper of an elevated bar; no bar, no hooks
+        // `topbar --activate|--run|--admin|--other-user`: the short-lived helper of an elevated bar; no bar, no hooks
         if let Some(done) = helper(&winrust_common::launch::args().collect::<Vec<_>>()) {
             std::process::exit(if done { 0 } else { 1 }); // the exit code tells whether the app started
         }
