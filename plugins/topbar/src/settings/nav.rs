@@ -149,6 +149,7 @@ pub(super) unsafe fn goto(h: HWND, s: usize) {
         SEARCH_F.set(false);
         SCROLL.set(0);
     }
+    refresh_page(); // the title follows SEC, the rows are kept; `bar_settings_at` comes here from the bar's window procedure
     InvalidateRect(h, null(), 0);
 }
 
