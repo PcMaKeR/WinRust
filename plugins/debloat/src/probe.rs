@@ -1,4 +1,4 @@
-use crate::catalog::{BLOCK, DEF_DIRS, Group, HOSTS_BEGIN, HOSTS_END, STEAM_DIR, UPD_TASKS};
+use crate::catalog::{BLOCK, DEF_DIRS, Group, HOSTS_BEGIN, HOSTS_END, STEAM_DIR};
 use std::{
     env,
     fs,
@@ -68,6 +68,25 @@ pub(crate) fn lock_dir(dir: &Path) -> io::Result<()> {
     open_admin_only(dir).map(drop)
 }
 
+pub(crate) fn set_aside(path: &Path) -> io::Result<()> {
+    fs::rename(path, path.with_extension(std::process::id().to_string()))
+}
+
+/// The undo folder, made by an administrator and writable by administrators only. What another user put in its place (a folder, a
+/// junction) is moved aside, not taken over: they may hold it open and could give the rights back to themselves.
+pub(crate) fn own_dir(dir: &Path) -> io::Result<()> {
+    if !winrust_common::proc::elevated() {
+        return Err(io::Error::from_raw_os_error(5)); // access denied: what an ordinary user records here, undo would not trust
+    }
+    if !admin_owned(dir) {
+        if fs::symlink_metadata(dir).is_ok() {
+            set_aside(dir)?;
+        }
+        fs::create_dir(dir)?;
+    }
+    lock_dir(dir)
+}
+
 pub(crate) fn hosts_path() -> PathBuf {
     PathBuf::from(env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())).join(r"System32\drivers\etc\hosts")
 }
@@ -79,9 +98,15 @@ pub(crate) fn parse_task_names(csv: &str) -> Vec<String> {
     v
 }
 
-pub(crate) fn updater_tasks() -> Vec<String> {
+pub(crate) fn starts_with_any(name: &str, list: &[&str]) -> bool {
+    let name = name.to_lowercase();
+    list.iter().any(|p| name.starts_with(&p.to_lowercase()))
+}
+
+/// The tasks of this Windows whose path starts with an entry of `list`.
+pub(crate) fn tasks(list: &[&str]) -> Vec<String> {
     let (_, out) = run("schtasks.exe", &["/query", "/fo", "csv", "/nh"]);
-    parse_task_names(&out).into_iter().filter(|n| UPD_TASKS.iter().any(|p| n.to_lowercase().starts_with(&p.to_lowercase()))).collect()
+    parse_task_names(&out).into_iter().filter(|n| starts_with_any(n, list)).collect()
 }
 
 /// The task's own Enabled flag (inside <Settings>; triggers carry their own flags).
@@ -141,7 +166,16 @@ pub(crate) fn read_hosts(path: &Path) -> io::Result<String> {
 }
 
 pub(crate) fn write_hosts(path: &Path, text: &str) -> io::Result<()> {
-    fs::write(path, text.chars().map(|c| c as u8).collect::<Vec<u8>>())
+    let bytes: Vec<u8> = text.chars().map(|c| c as u8).collect();
+    // protection tools like to make it read-only: that stays so afterwards
+    let Some(was) = fs::metadata(path).ok().map(|m| m.permissions()).filter(|p| p.readonly()) else { return fs::write(path, bytes) };
+    let mut open = was.clone();
+    #[allow(clippy::permissions_set_readonly_false)] // Windows only: the attribute
+    open.set_readonly(false);
+    fs::set_permissions(path, open)?;
+    let done = fs::write(path, bytes);
+    let _ = fs::set_permissions(path, was);
+    done
 }
 
 pub(crate) fn hosts_block() -> String {

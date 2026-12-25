@@ -1,5 +1,6 @@
 use crate::*;
-use super::{OPERATING, STACK, UndoAction, Take, drain_pending, steps::{copy_forward, move_back, move_forward, not_found_text, recreate_created, remove_created}};
+use crate::exact as fs;
+use super::{OPERATING, STACK, UndoAction, Take, drain_pending, steps::{copy_forward, move_back, move_forward, rename_many, not_found_text, recreate_created, remove_created}};
 
 pub(super) struct UndoOutcome {
     pub(super) remaining: Option<UndoAction>,
@@ -12,6 +13,12 @@ pub(super) fn noop() -> UndoOutcome { UndoOutcome { remaining: None, completed: 
 pub(super) fn cancelled(remaining: UndoAction) -> UndoOutcome { UndoOutcome { remaining: Some(remaining), completed: None, error: None } }
 pub(super) fn failed(remaining: UndoAction, error: String) -> UndoOutcome { UndoOutcome { remaining: Some(remaining), completed: None, error: Some(error) } }
 
+/// The old name may be taken by now: the next step has to use the name the item really got.
+fn rename_done(name: Option<String>, action: impl FnOnce(String) -> UndoAction) -> UndoOutcome {
+    let Some(name) = name else { record_unsupported(); return noop() }; // merged into another folder
+    done(action(name))
+}
+
 fn perform_undo(h: HWND, action: &UndoAction) -> UndoOutcome {
     match action {
         UndoAction::Rename { from, to } => {
@@ -21,9 +28,9 @@ fn perform_undo(h: HWND, action: &UndoAction) -> UndoOutcome {
             };
             if fs::symlink_metadata(to).is_err() { return failed(action.clone(), not_found_text(to)); }
             match desk::rename_file(h, to, &name) {
-                sh::Outcome::Done => done(action.clone()),
-                sh::Outcome::Cancelled => cancelled(action.clone()),
-                sh::Outcome::Failed(e) => failed(action.clone(), e),
+                (sh::Outcome::Done, name) => rename_done(name, |n| UndoAction::Rename { from: from.with_file_name(n), to: to.clone() }),
+                (sh::Outcome::Cancelled, _) => cancelled(action.clone()),
+                (sh::Outcome::Failed(e), _) => failed(action.clone(), e),
             }
         }
         UndoAction::Recycle(items) => {
@@ -50,16 +57,18 @@ fn perform_undo(h: HWND, action: &UndoAction) -> UndoOutcome {
                 error: (!failed_text.is_empty()).then(|| tf!("Не удалось восстановить:\n{}", "Couldn't restore:\n{}", ja: "元に戻せませんでした:\n{}", pt: "Não foi possível restaurar:\n{}", zh: "无法还原：\n{}", es: "No se pudo restaurar:\n{}", de: "Konnte nicht wiederhergestellt werden:\n{}", fr: "Impossible de restaurer :\n{}", tr: "Geri yüklenemedi:\n{}", tw: "無法還原：\n{}", ko: "복원할 수 없습니다:\n{}", uk: "Не вдалося відновити:\n{}", failed_text.join("\n"))),
             }
         }
-        UndoAction::Created { path, dir: _ } => match remove_created(path) {
+        UndoAction::Created { path, dir: _, made } => match remove_created(path, *made) {
+            Ok(()) if made.0 != 0 => noop(), // redo could only bring back an empty file, not what the template held
             Ok(()) => done(action.clone()),
             Err(e) => failed(action.clone(), e),
         },
         UndoAction::Move(pairs) => move_back(h, pairs),
+        UndoAction::Renames(pairs) => rename_many(h, pairs, true),
         UndoAction::Copy(pairs) => {
             let before: Vec<(PathBuf, PathBuf)> = pairs.iter().filter(|(_, dst)| fs::symlink_metadata(dst).is_ok()).cloned().collect();
             if before.is_empty() { return noop(); }
             let dests: Vec<PathBuf> = before.iter().map(|(_, dst)| dst.clone()).collect();
-            let outcome = jobs::recycle_modal(h as isize, &dests).outcome;
+            let outcome = jobs::recycle_modal(h as isize, &dests, false).outcome;
             let completed: Vec<(PathBuf, PathBuf)> = before.iter().filter(|(_, dst)| fs::symlink_metadata(dst).is_err()).cloned().collect();
             let remaining: Vec<(PathBuf, PathBuf)> = before.iter().filter(|(_, dst)| fs::symlink_metadata(dst).is_ok()).cloned().collect();
             let error = match outcome { sh::Outcome::Failed(e) => Some(e), _ => None };
@@ -85,14 +94,14 @@ fn perform_redo(h: HWND, action: &UndoAction) -> UndoOutcome {
             };
             if fs::symlink_metadata(from).is_err() { return failed(action.clone(), not_found_text(from)); }
             match desk::rename_file(h, from, &name) {
-                sh::Outcome::Done => done(action.clone()),
-                sh::Outcome::Cancelled => cancelled(action.clone()),
-                sh::Outcome::Failed(e) => failed(action.clone(), e),
+                (sh::Outcome::Done, name) => rename_done(name, |n| UndoAction::Rename { from: from.clone(), to: from.with_file_name(n) }),
+                (sh::Outcome::Cancelled, _) => cancelled(action.clone()),
+                (sh::Outcome::Failed(e), _) => failed(action.clone(), e),
             }
         }
         UndoAction::Recycle(items) => {
             let paths: Vec<PathBuf> = items.iter().map(|it| it.orig.clone()).collect();
-            let r = jobs::recycle_modal(h as isize, &paths);
+            let r = jobs::recycle_modal(h as isize, &paths, false);
             let fresh = r.fresh;
             let remaining: Vec<recycle::Item> = items.iter().filter(|it| {
                 !r.deleted.iter().any(|p| pins::same_path(p, &it.orig)) && !fresh.iter().any(|n| pins::same_path(&n.orig, &it.orig))
@@ -104,11 +113,12 @@ fn perform_redo(h: HWND, action: &UndoAction) -> UndoOutcome {
                 error,
             }
         }
-        UndoAction::Created { path, dir } => match recreate_created(path, *dir) {
+        UndoAction::Created { path, dir, .. } => match recreate_created(path, *dir) {
             Ok(()) => done(action.clone()),
             Err(e) => failed(action.clone(), e),
         },
         UndoAction::Move(pairs) => move_forward(h, pairs),
+        UndoAction::Renames(pairs) => rename_many(h, pairs, false),
         UndoAction::Copy(pairs) => copy_forward(h, pairs),
         UndoAction::Layout { after, .. } => match layouts::apply_snapshot(after) {
             Ok(()) => done(action.clone()),

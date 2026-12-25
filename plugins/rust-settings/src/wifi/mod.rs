@@ -139,8 +139,10 @@ fn tidy(v: Vec<Net>) -> Vec<Net> {
     for n in v.into_iter().filter(|n| !n.raw.is_empty()) {
         match out.iter_mut().find(|o| o.raw == n.raw) {
             Some(o) => {
-                if n.connected || (!o.connected && n.quality > o.quality) {
-                    o.iface = n.iface; // the adapter that is connected, else the one with the better signal
+                // the adapter that is connected, else the one that has the profile (each keeps its own), else the better signal
+                if n.connected || (!o.connected && (n.profile.is_some(), n.quality) > (o.profile.is_some(), o.quality)) {
+                    o.iface = n.iface;
+                    o.profile = n.profile.clone().or(o.profile.take());
                 }
                 o.quality = o.quality.max(n.quality);
                 o.connected |= n.connected;
@@ -168,14 +170,19 @@ pub fn scan() {
 /// Windows 11 24H2 hides the networks while location access is off for desktop apps (#279).
 pub static DENIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+fn merge_denied(prev: bool, err: u32) -> bool {
+    prev || err == ERROR_ACCESS_DENIED
+}
+
 /// Visible networks from the last scan. Empty without a Wi-Fi adapter or with the radio off.
 pub fn list() -> Vec<Net> {
     let Some((c, guids)) = open_all() else { return vec![] };
     let mut out = vec![];
+    let mut denied = false;
     for guid in guids {
         let mut nl: *mut WLAN_AVAILABLE_NETWORK_LIST = null_mut();
         let err = unsafe { WlanGetAvailableNetworkList(c.0, &guid, 0, null(), &mut nl) };
-        DENIED.store(err == 5, std::sync::atomic::Ordering::Relaxed); // ERROR_ACCESS_DENIED
+        denied = merge_denied(denied, err);
         if err != 0 || nl.is_null() {
             continue;
         }
@@ -195,6 +202,7 @@ pub fn list() -> Vec<Net> {
         }));
         unsafe { WlanFreeMemory(nl as _) };
     }
+    DENIED.store(denied, std::sync::atomic::Ordering::Relaxed);
     tidy(out)
 }
 
@@ -221,10 +229,12 @@ pub fn radio() -> Option<(bool, bool)> {
 pub fn set_radio(on: bool) {
     std::thread::spawn(move || {
         use windows::Devices::Radios::{Radio, RadioKind, RadioState};
+        let state = if on { RadioState::On } else { RadioState::Off };
         let _ = Radio::RequestAccessAsync().and_then(|a| a.join());
         let Ok(radios) = Radio::GetRadiosAsync().and_then(|a| a.join()) else { return };
-        for r in radios.into_iter().filter(|r| r.Kind().is_ok_and(|k| k == RadioKind::WiFi)) {
-            let _ = r.SetStateAsync(if on { RadioState::On } else { RadioState::Off }).and_then(|a| a.join());
+        let wifi: Vec<Radio> = radios.into_iter().filter(|r| r.Kind().is_ok_and(|k| k == RadioKind::WiFi)).collect();
+        if winrust_common::radios::switch(&wifi, state) == Some(false) {
+            crate::note(crate::bt::denied_note());
         }
     });
 }
@@ -237,8 +247,9 @@ pub fn connect(profile: &str, guid: &GUID) -> bool {
     unsafe { WlanConnect(c.0, guid, &p, null()) == 0 }
 }
 
-pub fn disconnect() -> bool {
-    open_all().is_some_and(|(c, guids)| guids.iter().fold(false, |any, g| unsafe { WlanDisconnect(c.0, g, null()) == 0 } || any))
+/// Drops the network of one adapter; another adapter keeps its own.
+pub fn disconnect(iface: &GUID) -> bool {
+    open_all().is_some_and(|(c, _)| unsafe { WlanDisconnect(c.0, iface, null()) == 0 })
 }
 
 /// Deletes a saved profile (Windows forgets the password; a connected network drops).
@@ -255,7 +266,7 @@ pub fn reason_text(code: u32) -> String {
             return s;
         }
     }
-    tf!("код {}", "code {}", ja: "コード {}", pt: "código {}", zh: "代码 {}", es: "código {}", de: "Code {}", tr: "kod {}", tw: "代碼 {}", uk: "код {}", code)
+    tf!("код {}", "code {}", ja: "コード {}", pt: "código {}", zh: "代码 {}", es: "código {}", de: "Code {}", tr: "kod {}", tw: "代碼 {}", uk: "код {}", fr: "code {}", de: "Code {}", tr: "kod {}", code)
 }
 
 
@@ -344,6 +355,14 @@ mod tests {
         assert!(x.contains("<nonBroadcast>true</nonBroadcast>") && x.contains("<authentication>WPA2PSK</authentication><encryption>AES</encryption>"));
         let o = profile_xml("open", b"open", Sec::Open, "", "", false);
         assert!(!o.contains("sharedKey") && !o.contains("nonBroadcast") && o.contains("<encryption>none</encryption>"));
+    }
+
+    #[test]
+    fn access_denied_on_any_adapter_is_preserved() {
+        assert!(!merge_denied(false, 0));
+        assert!(merge_denied(false, ERROR_ACCESS_DENIED));
+        assert!(merge_denied(true, 0));
+        assert!(merge_denied(true, 1168));
     }
 }
 

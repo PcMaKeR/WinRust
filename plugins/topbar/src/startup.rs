@@ -39,24 +39,22 @@ pub(crate) unsafe fn apply_main_scale(s: f32) -> bool {
 pub(super) fn run() {
     unsafe {
         // `topbar --activate|--run|--admin`: the short-lived helper of an elevated bar; no bar, no hooks
-        if let Some(done) = helper(&std::env::args().collect::<Vec<_>>()) {
+        if let Some(done) = helper(&winrust_common::launch::args().collect::<Vec<_>>()) {
             std::process::exit(if done { 0 } else { 1 }); // the exit code tells whether the app started
         }
-        if std::env::args().any(|a| a == "--restore") {
-            show_taskbar(saved_taskbar_state().unwrap_or(ABS_ALWAYSONTOP as usize));
-            forget_taskbar_state();
+        if winrust_common::launch::args().any(|a| a == "--restore") {
+            init_dpi_awareness(); // monitor, bar and work-area rectangles in real pixels here too
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            touchpad::give_back(); // a killed bar left Windows' touchpad swipes handed to nobody
             barmon::apply();
-            let [l, t, r, b] = barmon::rect();
-            set_work_area(RECT { left: l, top: t, right: r, bottom: b }); // a killed bar's reserved strip
-            second::restore_work_areas();
+            restore_taskbar();
             announce(); // a killed bar took its tray icons with it; apps re-register with explorer
             return;
         }
-        if let Some(file) = std::env::args().skip_while(|a| a != "--edit").nth(1) {
-            shot::edit(std::path::Path::new(&file)); // a picture in the editor a screenshot's notice opens
-            return;
+        if let Some(file) = winrust_common::launch::args().skip_while(|a| a != "--edit").nth(1) {
+            std::process::exit(if shot::edit(std::path::Path::new(&file)) { 0 } else { 1 }); // a picture in the editor a screenshot's notice opens
         }
-        if std::env::args().any(|a| a == "--shot") {
+        if winrust_common::launch::args().any(|a| a == "--shot") {
             init_dpi_awareness();
             barmon::apply();
             let s = main_bar_scale();
@@ -69,13 +67,13 @@ pub(super) fn run() {
             return;
         }
         // `topbar --clip [video]`: the clipper of Win+Shift+S without a bar, until it and a recording it started are done
-        if std::env::args().any(|a| a == "--clip") {
+        if winrust_common::launch::args().any(|a| a == "--clip") {
             SetProcessDPIAware();
             winrust_common::style::load_private_fonts();
             let (mut tok, mut inp): (usize, GdiplusStartupInput) = (0, zeroed());
             inp.GdiplusVersion = 1;
             GdiplusStartup(&mut tok, &inp, null_mut());
-            clip::run(std::env::args().any(|a| a == "video"));
+            clip::run(winrust_common::launch::args().any(|a| a == "video"));
             while rec::running() {
                 thread::sleep(std::time::Duration::from_millis(50));
             }
@@ -85,11 +83,11 @@ pub(super) fn run() {
         // to look at a style change (`month`: the calendar the island's date opens); the process is closed by hand
         // `topbar --end-app <window handle> [dry]`: what "End process" does for that window's app, without a bar (to
         // check it on a window made for the test); with `dry` it only lists the processes in the trace file (debug builds)
-        if let Some(h) = std::env::args().skip_while(|a| a != "--end-app").nth(1).and_then(|h| h.parse::<isize>().ok()) {
-            end_app(&[h as HWND], std::env::args().any(|a| a == "dry"));
+        if let Some(h) = winrust_common::launch::args().skip_while(|a| a != "--end-app").nth(1).and_then(|h| h.parse::<isize>().ok()) {
+            end_app(&[h as HWND], winrust_common::launch::args().any(|a| a == "dry"));
             return;
         }
-        if let Some(p) = std::env::args().skip_while(|a| a != "--preview").nth(1) {
+        if let Some(p) = winrust_common::launch::args().skip_while(|a| a != "--preview").nth(1) {
             init_dpi_awareness();
             barmon::apply();
             let s = main_bar_scale();
@@ -132,8 +130,8 @@ pub(super) fn run() {
                     row("notes.txt - Notepad"),
                     row("todo.txt - Notepad"),
                     fly::MItem::new(t!("Новое окно", "New window", ja: "新しいウィンドウ", pt: "Nova janela", zh: "新建窗口", es: "Nueva ventana", de: "Neues Fenster", fr: "Nouvelle fenêtre", tr: "Yeni pencere", tw: "開啟新視窗", uk: "Нове вікно")).sep(),
-                    fly::MItem::new(t!("Закрыть все окна", "Close all windows", ja: "すべてのウィンドウを閉じる", pt: "Fechar todas as janelas", zh: "关闭所有窗口", es: "Cerrar todas las ventanas", de: "Alle Fenster schließen", fr: "Fermer toutes les fenêtres", tr: "Tüm pencereleri kapat", tw: "關閉所有視窗", uk: "Закрити всі вікна")).hint("Alt+F4").sep(),
-                    fly::MItem::new(t!("Завершить процесс", "End process", ja: "プロセスを終了", pt: "Finalizar processo", zh: "结束进程", es: "Finalizar proceso", de: "Prozess beenden", fr: "Terminer le processus", tr: "İşlemi sonlandır", tw: "結束處理程序", uk: "Завершити процес")).danger(),
+                    fly::MItem::new(t!("Завершить процесс", "End process", ja: "プロセスを終了", pt: "Finalizar processo", zh: "结束进程", es: "Finalizar proceso", de: "Prozess beenden", fr: "Terminer le processus", tr: "İşlemi sonlandır", tw: "結束處理程序", uk: "Завершити процес", cs: "Ukončit proces", ko: "프로세스 종료")).danger().sep(),
+                    fly::MItem::new(t!("Закрыть все окна", "Close all windows", ja: "すべてのウィンドウを閉じる", pt: "Fechar todas as janelas", zh: "关闭所有窗口", es: "Cerrar todas las ventanas", de: "Alle Fenster schließen", fr: "Fermer toutes les fenêtres", tr: "Tüm pencereleri kapat", tw: "關閉所有視窗", uk: "Закрити всі вікна", cs: "Zavřít všechna okna", ko: "모든 창 닫기")).hint("Alt+F4"),
                 ];
                 let sub = tf!("Запущено · {}", "Running · {}", ja: "実行中 · {}", pt: "Em execução · {}", zh: "运行中 · {}", es: "En ejecución · {}", de: "Aktiv · {}", fr: "En cours · {}", tr: "Çalışıyor · {}", tw: "執行中 · {}", uk: "Запущено · {}", windows_ru(3));
                 fly::menu(barmon::width() / 2, Some((null_mut(), "\u{E8A5}", "Notepad".into(), sub)), items, |_| {});
@@ -178,7 +176,6 @@ pub(super) fn run() {
         gin.GdiplusVersion = 1;
         GdiplusStartup(&mut gtok, &gin, null_mut()); // anti-aliased shapes; fill() falls back to GDI if this failed
         winrust_common::style::load_private_fonts(); // Inter for the macOS style, when it ships next to the exe
-        TB_MSG.set(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()));
         SH_MSG.set(RegisterWindowMessageW(wide("SHELLHOOK").as_ptr()));
         init_dpi_awareness();
         barmon::apply(); // the monitor chosen for the main bar (default: the primary one)
@@ -201,8 +198,8 @@ pub(super) fn run() {
         create_host();
         // The bar may run elevated while apps and explorer do not; UIPI would drop their messages to us (appbar callbacks).
         ChangeWindowMessageFilterEx(hwnd, SH_MSG.get(), MSGFLT_ALLOW, null_mut());
-        ChangeWindowMessageFilterEx(hwnd, CALLBACK, MSGFLT_ALLOW, null_mut());
-        ChangeWindowMessageFilterEx(hwnd, TB_MSG.get(), MSGFLT_ALLOW, null_mut()); // explorer restarted (it runs unelevated)
+        for m in [CALLBACK, i18n::style::bar_settings_msg()] { ChangeWindowMessageFilterEx(hwnd, m, MSGFLT_ALLOW, null_mut()); }
+        register_bar_msgs(hwnd); // explorer restarted (it runs unelevated) and WinRust Settings Bar settings IPC
         drop_target::install(hwnd); // OLE drops: a file on an app's button opens with it; WM_DROPFILES stays as well
         ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, null_mut());
         let fc = wide("topbar_trayfly");
@@ -230,21 +227,21 @@ pub(super) fn run() {
         // window events for the shell (minimize target, HSHELL_FLASH): also next to explorer, whose taskbar we hide
         RegisterShellHookWindow(hwnd);
         hide_taskbar();
-        lang::init(hwnd);
-        refresh_lang();
+        lang::init(hwnd); refresh_lang();
+        listen_unlock(hwnd);
         place(hwnd);
         refresh();
         update_remote_fg(GetForegroundWindow());
         quick::refresh();
         announce(); // apps already running re-add their icons to us
         SetTimer(hwnd, 1, 1000, None); // status poll; windows come from win_event
-        SetTimer(hwnd, LANG_TIMER, 80, None); // Shift can change IME mode without changing the layout or focus
+        SetTimer(hwnd, LANG_TIMER, lang::LANG_FAST_MS, None); // lang_ready slows it down when nothing needs the fast tick
         BAR.store(hwnd as isize, Relaxed);
-        touchpad::listen(hwnd); // three-finger swipe down: Explorer's own does nothing while its taskbar is hidden
+        touchpad::start(hwnd); // the three-finger swipes Explorer cannot do (or does with its own switcher) without its taskbar
         i18n::shortcuts::allow_broadcast(hwnd as _); // the bar may run elevated, rust-shortcuts does not
         shared::let_users_write();
         hist::init(hwnd);
-        island::update(); // the Dynamic Island, when it is switched on
+        island::update(); dim::sync(hwnd); // Dynamic Island (when on) and idle dimming
         bar_anim(hwnd); // the bar slides in (it starts hidden above the screen)
         mac::welcome(); // a first install of Oxid: its welcome page, once
         SetTimer(hwnd, 3, 250, None); // fullscreen watch

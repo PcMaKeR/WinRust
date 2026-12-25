@@ -15,7 +15,13 @@ pub(super) struct Doc {
     pub(super) lf: bool, // the file used bare \n
     // the file's bytes when it was last opened or saved here; shared, since titles and the status line clone the tab on every keystroke
     pub(super) disk: Option<Rc<[u8]>>,
+    // Immutable session payload IDs currently persisted on disk; 0 means unwritten/dirty.
+    pub(super) text_id: u64,
+    pub(super) base_id: u64,
 }
+
+pub(super) const SAVE_TIMER: usize = 3;
+pub(super) const WM_SESSION_SYNC: u32 = WM_APP + 22;
 
 thread_local! {
     pub(super) static DOCS: RefCell<Vec<Doc>> = const { RefCell::new(Vec::new()) };
@@ -25,6 +31,25 @@ thread_local! {
     pub(super) static FACE: RefCell<Option<LOGFONTW>> = const { RefCell::new(None) };
     pub(super) static ZOOM: Cell<u32> = const { Cell::new(100) };
     pub(super) static BAR: Cell<isize> = const { Cell::new(0) }; // the menus, opened from the buttons under the tabs
+    pub(super) static OWNS_SESSION: Cell<bool> = const { Cell::new(false) };
+    pub(super) static RESTORING: Cell<bool> = const { Cell::new(false) };
+    pub(super) static NEXT_DOC_ID: Cell<u64> = const { Cell::new(1) };
+}
+
+pub(super) fn alloc_payload_id() -> u64 {
+    let mut id = NEXT_DOC_ID.get();
+    loop {
+        if id == 0 || id == u64::MAX {
+            id = 1;
+        }
+        let next = if id >= u64::MAX - 1 { 1 } else { id + 1 };
+        let in_use = DOCS.with_borrow(|all| all.iter().any(|d| d.text_id == id || d.base_id == id));
+        if !in_use {
+            NEXT_DOC_ID.set(next);
+            return id;
+        }
+        id = next;
+    }
 }
 
 pub(super) fn main_h() -> HWND {
@@ -44,7 +69,7 @@ pub(super) fn modified(e: HWND) -> bool {
 }
 
 pub(super) fn name(d: &Doc) -> String {
-    d.path.as_ref().and_then(|p| p.file_name()).map_or_else(|| t!("Без имени", "Untitled", tr: "Adsız", tw: "未命名", uk: "Без імені", es: "Sin título").into(), |n| n.to_string_lossy().into_owned())
+    d.path.as_ref().and_then(|p| p.file_name()).map_or_else(|| t!("Без имени", "Untitled", tw: "未命名", uk: "Без імені", es: "Sin título", fr: "Sans titre", de: "Unbenannt", tr: "Adsız").into(), |n| n.to_string_lossy().into_owned())
 }
 
 pub(super) fn titles() {
@@ -56,7 +81,7 @@ pub(super) fn titles() {
         }
     }
     let d = doc();
-    let title = format!("{}{} — {}", if modified(d.edit as HWND) { "*" } else { "" }, name(&d), t!("Блокнот", "Notepad", tr: "Not Defteri", tw: "記事本", uk: "Блокнот", es: "Bloc de notas"));
+    let title = format!("{}{} — {}", if modified(d.edit as HWND) { "*" } else { "" }, name(&d), t!("Блокнот", "Notepad", tw: "記事本", uk: "Блокнот", es: "Bloc de notas", fr: "Bloc-notes", de: "Editor", tr: "Not Defteri"));
     set_text(main_h(), &title);
     status_redraw();
 }
@@ -108,7 +133,45 @@ pub(super) fn drop_menu(i: usize) {
         let sub = GetSubMenu(BAR.get() as HMENU, i as i32);
         theme::menu_bg(sub);
         TrackPopupMenu(sub, TPM_LEFTALIGN | TPM_TOPALIGN, r.left, r.bottom + px(2), 0, h, std::ptr::null());
+        SetFocus(edit()); // the click left it on the menu's button: the next letters would go there
     }
+}
+
+/// (line, column) of the character `end`, from 0. Counted by the line ends of the text: the edit's own lines are those on
+/// screen, and it wraps the long ones.
+pub(super) fn place_of(e: HWND, end: i32) -> (usize, usize) {
+    let mut place = (0, 0);
+    read(e, end, |_, part| {
+        place = walk(place, part);
+        true
+    });
+    place
+}
+
+/// Hands the text up to `end` to `f` in parts, each with its place, until `f` says false.
+pub(super) fn read(e: HWND, end: i32, mut f: impl FnMut(i32, &[u16]) -> bool) {
+    const PART: i32 = 1 << 16;
+    let mut b = vec![0u16; PART as usize + 1];
+    for at in (0..end).step_by(PART as usize) {
+        let mut part = TEXTRANGEW { chrg: CHARRANGE { cpMin: at, cpMax: end.min(at + PART) }, lpstrText: b.as_mut_ptr() };
+        let n = send(e, EM_GETTEXTRANGE, 0, &mut part as *mut _ as isize).clamp(0, PART as isize) as usize;
+        if !f(at, &b[..n]) {
+            break;
+        }
+    }
+}
+
+/// The (line, column) reached from `place` over the text `part`; the edit ends its lines with a single CR.
+pub(super) fn walk(place: (usize, usize), part: &[u16]) -> (usize, usize) {
+    let ends = part.iter().filter(|c| **c == 13).count();
+    (place.0 + ends, part.iter().rposition(|c| *c == 13).map_or(place.1 + part.len(), |i| part.len() - i - 1))
+}
+
+/// In characters; a line end is one.
+pub(super) fn length(e: HWND) -> isize {
+    let mut q: GETTEXTLENGTHEX = unsafe { std::mem::zeroed() };
+    (q.flags, q.codepage) = (GTL_NUMCHARS | GTL_PRECISE, 1200);
+    send(e, EM_GETTEXTLENGTHEX, &q as *const _ as usize, 0)
 }
 
 /// (line and column, length, zoom, line ends, encoding) of the current tab.
@@ -117,11 +180,8 @@ pub(super) fn status_parts() -> Option<[String; 5]> {
     let e = d.edit as HWND;
     let mut sel: CHARRANGE = unsafe { std::mem::zeroed() };
     send(e, EM_EXGETSEL, 0, &mut sel as *mut _ as isize);
-    let line = send(e, EM_EXLINEFROMCHAR, 0, sel.cpMax as isize);
-    let col = sel.cpMax as isize - send(e, EM_LINEINDEX, line as usize, 0);
-    let mut q: GETTEXTLENGTHEX = unsafe { std::mem::zeroed() };
-    (q.flags, q.codepage) = (GTL_NUMCHARS | GTL_PRECISE, 1200);
-    let n = send(e, EM_GETTEXTLENGTHEX, &q as *const _ as usize, 0);
+    let (line, col) = place_of(e, sel.cpMax);
+    let n = length(e);
     let enc = match d.enc {
         Enc::Utf8 => "UTF-8",
         Enc::Utf8Bom => "UTF-8 BOM",
@@ -130,7 +190,7 @@ pub(super) fn status_parts() -> Option<[String; 5]> {
         Enc::Ansi => "ANSI",
     };
     let eol = if d.lf { "Unix (LF)" } else { "Windows (CRLF)" };
-    Some([tf!("Стр {}, стлб {}", "Ln {}, Col {}", tr: "Sat {}, Süt {}", tw: "第 {} 行，第 {} 欄", uk: "Ряд {}, стп {}", es: "Lín {}, Col {}", line + 1, col + 1), tf!("Символов: {n}", "{n} characters", tr: "{n} karakter", tw: "{n} 個字元", uk: "Символів: {n}", es: "{n} caracteres"), format!("{}%", ZOOM.get()), eol.into(), enc.into()])
+    Some([tf!("Стр {}, стлб {}", "Ln {}, Col {}", tw: "第 {} 行，第 {} 欄", uk: "Ряд {}, стп {}", es: "Lín {}, Col {}", fr: "Ln {}, Col {}", de: "Z {}, S {}", tr: "St {}, Stn {}", line + 1, col + 1), tf!("Символов: {n}", "{n} characters", tw: "{n} 個字元", uk: "Символів: {n}", es: "{n} caracteres", fr: "{n} caractères", de: "{n} Zeichen", tr: "{n} karakter"), format!("{}%", ZOOM.get()), eol.into(), enc.into()])
 }
 
 pub(super) fn status_redraw() {

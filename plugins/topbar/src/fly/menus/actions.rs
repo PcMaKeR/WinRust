@@ -8,7 +8,7 @@ pub(in crate::fly) unsafe fn app_menu(hw: HWND, i: usize, x: i32, y: i32) {
 
 /// Validates a user-pinned path before allowing elevated `runas` from topbar: must be in the discovered Start catalog
 /// or canonicalize to an existing local (non-UNC) file so a tampered `%APPDATA%\topbar-start.txt` cannot elevate arbitrary targets.
-fn safe_admin_target(path: &str) -> Option<(Vec<u16>, String)> {
+pub(in crate::fly) fn safe_admin_target(path: &str) -> Option<(Vec<u16>, String)> {
     if lock_apps().iter().any(|a| a.path_str.eq_ignore_ascii_case(path)) {
         return Some((wide(path), path.to_string()));
     }
@@ -58,9 +58,11 @@ unsafe fn app_menu_path_inner(hw: HWND, path: &str, app_idx: Option<usize>, x: i
         (2, admin_label()),
         (3, t!("Расположение файла", "Open file location", ja: "ファイルの場所を開く", pt: "Abrir local do arquivo", zh: "打开文件所在位置", es: "Abrir ubicación del archivo", de: "Dateispeicherort öffnen", fr: "Ouvrir l’emplacement du fichier", tr: "Dosya konumunu aç", tw: "開啟檔案位置", uk: "Розташування файлу")),
         (4, pin_label),
+        (5, uninstall::label()),
     ];
+    let removable = uninstall::removable(path);
     for (id, label) in menu {
-        if file || id != 3 {
+        if (file || id != 3) && (removable || id != 5) {
             let flags = if id == 2 && admin.is_none() { MF_GRAYED } else { MF_STRING };
             AppendMenuW(m, flags, id, wide(label).as_ptr());
         }
@@ -93,13 +95,18 @@ unsafe fn app_menu_path_inner(hw: HWND, path: &str, app_idx: Option<usize>, x: i
             start_toggle(path);
             return; // stay open, the list just changed
         }
+        5 => {
+            close();
+            uninstall::ask(path);
+            return;
+        }
         _ => return,
     }
     close();
 }
 
 pub(in crate::fly) fn output_title() -> &'static str {
-    t!("Вывод звука", "Audio output", ja: "音声出力", pt: "Saída de áudio", zh: "音频输出", es: "Salida de audio", tr: "Ses çıkışı", tw: "音訊輸出", uk: "Вивід звуку")
+    t!("Вывод звука", "Audio output", ja: "音声出力", pt: "Saída de áudio", zh: "音频输出", es: "Salida de audio", tw: "音訊輸出", uk: "Вивід звуку", fr: "Sortie audio", de: "Audioausgabe", tr: "Ses çıkışı")
 }
 
 pub(in crate::fly) fn output_items(devices: &[winrust_common::audio::Dev]) -> Vec<MItem> {
@@ -120,26 +127,32 @@ pub(crate) unsafe fn output_menu(back: bool) {
     use winrust_common::audio;
     let devices = audio::devices(false);
     if devices.is_empty() {
-        let msg = t!("Нет доступных устройств вывода", "No audio outputs available", ja: "使用可能な出力デバイスがありません", pt: "Nenhuma saída disponível", zh: "没有可用的音频输出设备", es: "No hay salidas de audio disponibles", tr: "Kullanılabilir ses çıkışı yok", tw: "沒有可用的音訊輸出裝置", uk: "Немає доступних пристроїв виведення");
+        let msg = t!("Нет доступных устройств вывода", "No audio outputs available", ja: "使用可能な出力デバイスがありません", pt: "Nenhuma saída disponível", zh: "没有可用的音频输出设备", es: "No hay salidas de audio disponibles", tw: "沒有可用的音訊輸出裝置", uk: "Немає доступних пристроїв виведення", fr: "Aucune sortie audio disponible", de: "Keine Audioausgabe verfügbar", tr: "Kullanılabilir ses çıkışı yok");
         MessageBoxW(FH.get(), wide(msg).as_ptr(), wide(output_title()).as_ptr(), MB_OK | MB_ICONINFORMATION);
         return;
     }
-    let mut pt: POINT = zeroed();
-    GetCursorPos(&mut pt);
+    let bar = if back { second_bar() } else { None };
     MENU_ADD.set((if devices.iter().any(|d| d.name.chars().count() > 26) { 80 } else { 0 }, 0));
     let head = (null_mut(), "\u{E767}", output_title().into(), String::new());
+    let rows = output_items(&devices);
     // Keep the original IDs even if a headset disconnects while the menu is open.
-    menu(if vert() { pt.y } else { pt.x }, Some(head), output_items(&devices), move |i| {
+    let pick = move |i: usize| {
         let Some(dev) = devices.get(i) else { return };
         let current = audio::default_device(false).and_then(|d| audio::dev_id(&d));
         if current.as_ref() != Some(&dev.id) && !audio::set_default(&dev.id) {
-            let msg = t!("Не удалось сменить устройство вывода", "Could not switch audio output", ja: "音声出力を切り替えられませんでした", pt: "Não foi possível trocar a saída de áudio", zh: "切换音频输出失败，请检查设备连接", es: "No se pudo cambiar la salida de audio", tr: "Ses çıkışı değiştirilemedi", tw: "無法切換音訊輸出裝置", uk: "Не вдалося змінити пристрій виведення");
+            let msg = t!("Не удалось сменить устройство вывода", "Could not switch audio output", ja: "音声出力を切り替えられませんでした", pt: "Não foi possível trocar a saída de áudio", zh: "切换音频输出失败，请检查设备连接", es: "No se pudo cambiar la salida de audio", tw: "無法切換音訊輸出裝置", uk: "Не вдалося змінити пристрій виведення", fr: "Impossible de changer la sortie audio", de: "Audioausgabe konnte nicht gewechselt werden", tr: "Ses çıkışı değiştirilemedi");
             MessageBoxW(null_mut(), wide(msg).as_ptr(), wide(output_title()).as_ptr(), MB_OK | MB_ICONWARNING);
         }
         if back {
-            toggle(Kind::Quick);
+            toggle_on(Kind::Quick, bar);
         }
-    });
+    };
+    if back {
+        return tile_menu(Some(head), rows, pick);
+    }
+    let mut pt: POINT = zeroed();
+    GetCursorPos(&mut pt);
+    menu(if vert() { pt.y } else { pt.x }, Some(head), rows, pick);
 }
 
 /// SndVol can leave an existing mixer minimized when launched again.

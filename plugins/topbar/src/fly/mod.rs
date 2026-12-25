@@ -6,12 +6,16 @@ mod start_pins_ui;
 mod radio;
 mod bt;
 mod calendar;
+mod quick_time;
 mod tiles;
 pub(crate) mod menus; // the bar's right-click menu; its labels are shown in the settings' Bar menu page too
 mod admin;
+mod uninstall;
 pub(super) use admin::{Launcher, start_admin_key};
+pub(crate) use admin::diff_user_label;
 mod draw;
 pub(crate) use draw::win7;
+mod hover;
 mod ime;
 mod reads;
 mod actions;
@@ -29,8 +33,10 @@ mod wnd_mouse;
 mod tests;
 use actions::*;
 use actions::launch; // ours, not the bar's of the same name
+use hover::*;
 use layout::*;
 use open::*;
+pub(crate) use open::preview_start_settings;
 use panel::*;
 use pos::*;
 use pos::ORDER; // ours, not the bar's of the same name
@@ -103,7 +109,9 @@ enum Act {
     CalNext,
     CalToday,
     CalDay(i32), // a day of the shown month: the reminders below are for it
+    RemEvery, // the reminder being typed: once, every day, week or month
     RemAdd,
+    RemTime(Option<usize>), // clock button, or one of its presets
     RemDel(usize), // the picked day's reminder, by row
     Note(u32), // dismiss this notification
     NoteOpen(u32), // read it in full (#339)
@@ -136,6 +144,9 @@ struct Net {
     connected: bool,
     auth: i32,
     g: windows_sys::core::GUID, // the adapter that sees it
+    adapter: String, // connected and several adapters: the name of the one in use (#1572)
+    ways: Vec<Way>, // the adapters that see it and are not connected to it
+    conn: Option<Conn>,
 }
 
 /// The adapter to disconnect for the Disconnect action on network `i`: only that network's adapter,
@@ -203,6 +214,11 @@ pub fn is_open(k: Kind) -> bool {
     FLY.get() == Some(k)
 }
 
+/// The panel or menu that is open.
+pub(crate) fn open_kind() -> Option<Kind> {
+    FLY.get()
+}
+
 /// The calendar is open as the month alone, the island's: the bar's clock does not light up for it.
 pub fn month_only() -> bool {
     FLY.get() == Some(Kind::Cal) && CAL_MINI.get()
@@ -214,6 +230,11 @@ pub fn has_text_input() -> bool {
 
 pub fn any_open() -> bool {
     FLY.get().is_some()
+}
+
+/// A flyout is open on the monitor `m`: it keeps the bar there, and only that one.
+pub(crate) unsafe fn open_on(m: windows_sys::Win32::Graphics::Gdi::HMONITOR) -> bool {
+    current_hwnd().is_some_and(|h| MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) == m)
 }
 
 pub(crate) fn current_hwnd() -> Option<HWND> {

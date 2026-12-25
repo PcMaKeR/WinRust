@@ -1,6 +1,5 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 use super::*;
-use std::path::Path;
 
 /// Splits `total` px across three columns in proportion to `base`; the parts sum to `total` exactly.
 pub(crate) fn share(base: [i32; 3], total: i32) -> [i32; 3] {
@@ -183,15 +182,12 @@ pub unsafe fn measure_columns(list: HWND, keep: bool) {
     ST.with_borrow(|st| {
         for r in st.rows.iter().filter(|r| !r.hdr).take(2000) {
             if drives {
-                fit(0, &drive_text(&r.name, 1), 18);
+                fit(0, &drive_text(&r.name, 1), if drive_info(&r.name).is_some_and(|d| d.2.is_some()) { 32 + USAGE_W } else { 18 });
                 fit(1, &drive_text(&r.name, 2), 18);
                 fit(2, &drive_text(&r.name, 3), 24);
             } else {
-                fit(0, &friendly_date_in(date_text(r.time), &days), 18);
-                let kind = if search && Path::new(&r.name).is_absolute() {
-                    Path::new(&r.name).parent().map_or(String::new(), |p| p.to_string_lossy().into_owned())
-                } else { type_text(&r.name, r.dir) };
-                fit(1, &kind, 18);
+                fit(0, &friendly_date_in(date_text(r.shown_time()), &days), 18);
+                fit(1, &type_text(&r.name, r.dir), 18);
                 if r.size != SIZE_UNKNOWN { fit(2, &size_text(r.size), 24); }
             }
         }
@@ -228,10 +224,10 @@ pub unsafe fn folder_size_fits(list: HWND, size: u64) {
 /// This PC shows free and total space where a folder shows date and size.
 pub fn drive_columns(list: HWND, drives: bool) {
     let date = t!("Дата изменения", "Date modified", ja: "更新日時", pt: "Data de modificação", zh: "修改日期", es: "Fecha de modificación", de: "Änderungsdatum", fr: "Date de modification", tr: "Değiştirilme tarihi", tw: "修改日期", uk: "Дата змінення");
-    let free = t!("Свободно", "Free space", ja: "空き領域", pt: "Espaço livre", zh: "可用空间", es: "Espacio libre", tr: "Boş alan", tw: "可用空間", uk: "Вільно");
+    let free = t!("Свободно", "Free space", ja: "空き領域", pt: "Espaço livre", zh: "可用空间", es: "Espacio libre", tw: "可用空間", uk: "Вільно", fr: "Espace libre", de: "Freier Speicher", tr: "Boş alan");
     let size = t!("Размер", "Size", ja: "サイズ", pt: "Tamanho", zh: "大小", es: "Tamaño", de: "Größe", fr: "Taille", tr: "Boyut", tw: "大小", ko: "크기", uk: "Розмір");
-    let cap = t!("Ёмкость", "Capacity", ja: "容量", pt: "Capacidade", zh: "容量", es: "Capacidad", tr: "Kapasite", tw: "容量", uk: "Місткість");
-    for (i, txt) in [(1, if drives { free } else { date }), (3, if drives { cap } else { size })] {
+    let cap = t!("Ёмкость", "Capacity", ja: "容量", pt: "Capacidade", zh: "容量", es: "Capacidad", tw: "容量", uk: "Місткість", fr: "Capacité", de: "Kapazität", tr: "Kapasite");
+    for (i, txt) in [(1, if drives { free } else if recent() { opened_label() } else { date }), (3, if drives { cap } else { size })] {
         let mut text = w(txt);
         let col = LVCOLUMNW { mask: LVCF_TEXT, pszText: text.as_mut_ptr(), ..Default::default() };
         put(list, LVM_SETCOLUMNW, i, &col as *const _ as isize);

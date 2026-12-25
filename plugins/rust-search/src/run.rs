@@ -6,6 +6,7 @@ const HISTORY_MAX: usize = 50;
 
 /// Splits a typed line into (file, arguments) the way the Windows Run box does: a quoted first part is the file;
 /// an existing path, a URL or a `shell:` / `ms-settings:` address is taken whole (paths may contain spaces);
+/// a drive path goes up to the last space before which something exists (`C:\Program Files\x.exe -y`);
 /// otherwise the first word is the program and the rest its arguments.
 pub fn split_cmd(line: &str, exists: impl Fn(&str) -> bool) -> (String, String) {
     let line = line.trim();
@@ -16,8 +17,11 @@ pub fn split_cmd(line: &str, exists: impl Fn(&str) -> bool) -> (String, String) 
     if has_scheme(line) || exists(line) {
         return (line.to_string(), String::new());
     }
-    let (file, args) = line.split_once(' ').unwrap_or((line, ""));
-    (file.to_string(), args.trim().to_string())
+    let there = |file: &str| exists(file) || exists(&format!("{file}.exe"));
+    let drive = line.as_bytes().get(1) == Some(&b':');
+    let path = line.rmatch_indices(' ').map(|(i, _)| line.split_at(i)).find(|(file, _)| drive && there(file));
+    let (file, args) = path.or_else(|| line.split_once(' ')).unwrap_or((line, ""));
+    (file.trim_end().to_string(), args.trim().to_string())
 }
 
 fn has_scheme(line: &str) -> bool {
@@ -174,7 +178,7 @@ pub fn describe(line: &str) -> Option<usize> {
 
 #[path = "run/suggest.rs"]
 mod suggest;
-pub use suggest::{Src, alias_row, app_row, programs, suggest};
+pub use suggest::{Folder, Src, alias_row, app_row, programs, read_folder, suggest, typed_folder};
 
 #[cfg(test)]
 mod tests {
@@ -229,6 +233,10 @@ mod tests {
         assert_eq!(split_cmd("shell:startup", none), ("shell:startup".into(), "".into()));
         // a drive letter is not a scheme: C:\x y is a program and an argument unless the whole path exists
         assert_eq!(split_cmd(r"C:\tools\x.exe y", none), (r"C:\tools\x.exe".into(), "y".into()));
+        // a program path with spaces and an argument, also without .exe and next to a folder named like its start
+        let disk = |p: &str| [r"C:\My", r"C:\My App\x.exe"].contains(&p);
+        assert_eq!(split_cmd(r"C:\My App\x.exe -a b", disk), (r"C:\My App\x.exe".into(), "-a b".into()));
+        assert_eq!(split_cmd(r"C:\My App\x https://example.com", disk), (r"C:\My App\x".into(), "https://example.com".into()));
         assert_eq!(split_cmd(r"C:\Program Files", |p| p == r"C:\Program Files"), (r"C:\Program Files".into(), "".into()));
     }
 
@@ -276,8 +284,8 @@ mod tests {
 
     #[test]
     fn suggests_text_history_then_folder() {
-        assert_eq!(super::suggest(r"c:\no such dir 9q\x", &[], &[])[0].1, Src::Typed);
-        let suggest = |t: &str, h: &[String]| super::suggest(t, h, &[]).into_iter().map(|r| r.0).collect::<Vec<_>>();
+        assert_eq!(super::suggest(r"c:\no such dir 9q\x", &[], &[], Some(&read_folder(r"c:\no such dir 9q".into())))[0].1, Src::Typed);
+        let suggest = |t: &str, h: &[String]| super::suggest(t, h, &[], None).into_iter().map(|r| r.0).collect::<Vec<_>>();
         let h = vec!["regedit".to_string(), "cmd /k ver".to_string(), "control".to_string()];
         // empty: the history first, topped up to 7 with common commands (no duplicates)
         assert_eq!(suggest("", &h), ["regedit", "cmd /k ver", "control", "cmd", "powershell", "taskmgr", "msconfig"]);
@@ -289,7 +297,7 @@ mod tests {
         assert_eq!(suggest("Registry", &[]), ["Registry", "regedit"]);
         assert_eq!(suggest("注册表", &[]), ["注册表", "regedit"]);
         // programs by prefix, marked as such
-        assert_eq!(super::suggest("chr", &[], &["chrome".into(), "charmap".into()]), [("chr".into(), Src::Typed), ("chrome".into(), Src::Program)]);
+        assert_eq!(super::suggest("chr", &[], &["chrome".into(), "charmap".into()], None), [("chr".into(), Src::Typed), ("chrome".into(), Src::Program)]);
         assert_eq!(describe(" REGEDIT "), Some(2));
         assert!(KNOWN.iter().all(|k| k.0 == k.0.to_lowercase()), "prefix matching compares against lowercase");
         let base = std::env::temp_dir().join("rs-run-test-5e2a");
@@ -298,7 +306,11 @@ mod tests {
         std::fs::write(base.join("bravo.txt"), "").unwrap();
         std::fs::write(base.join("alpha.txt"), "").unwrap();
         let typed = format!("{}\\b", base.display());
-        assert_eq!(suggest(&typed, &[]), [typed.clone(), format!("{}\\Beta\\", base.display()), format!("{}\\bravo.txt", base.display())]);
+        let (dir, _) = typed_folder(&typed).unwrap();
+        let folder = read_folder(dir.into());
+        let rows = |t: &str| super::suggest(t, &[], &[], Some(&folder)).into_iter().map(|r| r.0).collect::<Vec<_>>();
+        assert_eq!(rows(&typed), [typed.clone(), format!("{}\\Beta\\", base.display()), format!("{}\\bravo.txt", base.display())]);
+        assert_eq!(rows(r"c:\other\b"), [r"c:\other\b"], "the entries of another folder");
         std::fs::remove_dir_all(&base).unwrap();
     }
 }

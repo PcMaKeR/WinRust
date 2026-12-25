@@ -58,6 +58,7 @@ pub(crate) fn maybe_auto_check_winrust() {
 }
 
 pub(crate) fn check_winrust_unelevated() {
+    let known = current_wr_state().latest;
     {
         let mut g = WR_CHECK.lock().unwrap();
         if g.as_ref().is_some_and(|c| c.busy) {
@@ -68,7 +69,7 @@ pub(crate) fn check_winrust_unelevated() {
             is_error: false,
             prog_label: None,
             prog_pct: 0,
-            latest: g.as_ref().and_then(|c| c.latest.clone()),
+            latest: known.clone(),
             note: t!("Проверка обновлений…", "Checking for updates…", ja: "更新を確認中…", pt: "Verificando atualizações…", zh: "正在检查更新…", es: "Buscando actualizaciones…", de: "Nach Updates wird gesucht…", fr: "Recherche de mises à jour…", tr: "Güncellemeler denetleniyor…", tw: "正在檢查更新…", ko: "업데이트 확인 중…", uk: "Перевірка оновлень…").into(),
         });
     }
@@ -98,7 +99,7 @@ pub(crate) fn check_winrust_unelevated() {
                 is_error: true,
                 prog_label: None,
                 prog_pct: 0,
-                latest: None,
+                latest: known, // offline for a moment: the update found before is still there
                 note: e,
             },
         };
@@ -163,7 +164,7 @@ pub(crate) fn winrust_update_rows() -> Vec<Row> {
         if stale_count > 0 {
             rows.push(Row::Item(
                 t!("Перезапустить все обновлённые приложения", "Restart all updated apps", ja: "更新されたアプリをすべて再起動", pt: "Reiniciar todos os apps atualizados", zh: "重启所有已更新的应用", es: "Reiniciar todas las aplicaciones actualizadas", de: "Alle aktualisierten Apps neu starten", fr: "Redémarrer toutes les applications mises à jour", tr: "Güncellenen tüm uygulamaları yeniden başlat", tw: "重新啟動所有已更新的應用程式", ko: "업데이트된 모든 앱 다시 시작", uk: "Перезапустити всі оновлені програми").into(),
-                tf!("{stale_count}", "{stale_count}", tw: "{stale_count}", uk: "{stale_count}", es: "{stale_count}"),
+                tf!("{stale_count}", "{stale_count}", tw: "{stale_count}", uk: "{stale_count}", es: "{stale_count}", fr: "{stale_count}", de: "{stale_count}", tr: "{stale_count}"),
                 Cmd::WinRustRestartAll,
             ));
         }

@@ -12,7 +12,11 @@ mod i18n;
 pub mod audio;
 pub mod apps;
 pub mod assoc;
+pub mod backbuf;
 pub mod bar_displays;
+pub mod barmenu;
+pub mod brightness;
+pub mod crash;
 pub mod desktop;
 #[cfg(feature = "dwrite")]
 pub mod dwrite;
@@ -26,14 +30,19 @@ pub mod launch;
 pub mod live_wallpaper;
 pub mod mem;
 pub mod mft;
+pub(crate) mod mft_walk;
 pub mod mft_runs;
 pub mod mods;
+pub mod numbers;
+pub mod frames;
 pub mod motion;
 pub mod msg;
 pub mod place;
 pub mod policy;
 pub mod power;
+pub mod power_mode;
 pub mod proc;
+pub mod quiet;
 #[cfg(feature = "radios")]
 pub mod radios;
 pub mod reg;
@@ -51,6 +60,7 @@ pub mod tweaks;
 pub mod usage;
 pub mod utf16;
 pub mod svc;
+pub mod vulkan;
 pub mod wallpaper;
 pub mod window_list;
 
@@ -115,12 +125,13 @@ pub fn set_external_file_manager(exe: &str) -> bool {
 
 /// "Show in folder": opens `path`'s folder with the file selected in the installed rust-explorer, else in Windows Explorer.
 pub fn reveal(path: &str) {
-    if files::Target::Select(path.to_string()).launch_external(false) {
+    if path.trim().is_empty() || files::Target::Select(path.to_string()).launch_external(false) {
         return;
     }
-    // with the desktop user's normal token: the bar runs elevated, a folder window must not
-    let exe = file_manager().unwrap_or_else(|| launch::system_program("explorer.exe").into());
-    launch::executable_cmdline(&exe, &format!("/select,\"{path}\""));
+    match file_manager() {
+        Some(rx) => { launch::executable_args(&rx, &["--select", path]); }
+        None => { launch::explorer_select(path); }
+    }
 }
 
 pub const THIS_PC: &str = "shell:MyComputerFolder";
@@ -305,6 +316,7 @@ mod tests {
         for rel in [
             r"rust-explorer\rust-explorer.exe",
             r"rust-settings\rust-settings.exe",
+            r"rust-settings\rs-wallpaper.exe",
             r"rust-shortcuts\rust-shortcuts.exe",
             r"WinRust\WinRust.exe",
             r"WinRust\version.txt",
@@ -314,6 +326,9 @@ mod tests {
             r"rtaskmgr\rtaskmgr-win32.exe",
             r"photoview\photoview.exe",
             r"winrust-disk\wiztree.exe",
+            r"wintools\wintools.exe",
+            r"debloat\debloat.exe",
+            r"purge\purge.exe",
             r"PowerShell\7\pwsh.exe",
             r"bogus-only\probe.exe",
         ] {
@@ -326,6 +341,7 @@ mod tests {
             r"WinRust\autopurge.txt",
             r"WinRust\style.txt",
             r"WinRust\shortcuts.txt",
+            r"WinRust\update-state.txt",
             r"Microsoft\Windows\Start Menu\Programs\Startup\Probe.lnk",
         ] {
             make(&bogus_pd.join(rel), "game");
@@ -370,6 +386,13 @@ mod tests {
         assert_eq!(super::install::home(), real_pf_path.join("WinRust"));
         assert_eq!(super::install::self_exe(), real_pf_path.join(r"WinRust\WinRust.exe"));
         assert_eq!(super::install::version_file(), real_pf_path.join(r"WinRust\version.txt"));
+        assert_eq!(super::install::settings_exe(), real_pf_path.join(r"rust-settings\rust-settings.exe"));
+        assert_eq!(super::install::update_state_file(), real_pd_path.join(r"WinRust\update-state.txt"));
+        assert_eq!(
+            super::install::component_exe_paths("rust-settings"),
+            vec![real_pf_path.join(r"rust-settings\rust-settings.exe"), real_pf_path.join(r"rust-settings\rs-wallpaper.exe")]
+        );
+        assert_eq!(super::install::installed_components(), super::install::installed_components_in(&real_pf_path));
         assert_eq!(super::style::data_dir(), Some(real_pd_path.join("WinRust")));
         assert_eq!(super::style::data_file("style.txt"), Some(real_pd_path.join(r"WinRust\style.txt")));
         assert_eq!(super::mem::auto_file(), Some(real_pd_path.join(r"WinRust\autopurge.txt")));

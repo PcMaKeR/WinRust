@@ -75,7 +75,7 @@ impl Glass {
                     });
                     ui.caption(t!("Режим «Авто» следует светлой или тёмной теме Windows.", "Auto follows the light or dark mode of Windows.", zh: "选择「跟随系统」时，主题随 Windows 的深浅色模式切换。", es: "Automático sigue el modo claro u oscuro de Windows.", tr: "Otomatik, Windows'un açık veya koyu modunu izler.", tw: "「自動」會跟隨 Windows 的淺色或深色模式。", uk: "Режим «Авто» дотримується світлої або темної теми Windows."));
                     ui.separator();
-                    SettingsRow::new(t!("Акцент", "Accent", zh: "强调色", es: "Énfasis", tr: "Vurgu rengi", tw: "強調色", uk: "Акцент")).icon(Icon::Palette, Color::PINK).show(ui, |ui| swatches(ui, &mut accent));
+                    SettingsRow::new(t!("Акцент", "Accent", zh: "强调色", es: "Énfasis", tr: "Vurgu", tw: "強調色", uk: "Акцент")).icon(Icon::Palette, Color::PINK).show(ui, |ui| swatches(ui, &mut accent));
                 });
                 section(ui, t!("Док", "Dock", zh: "停靠栏", es: "Dock", tr: "Dock", tw: "Dock", uk: "Док"), |ui| {
                     ui.spacing = 4.0;
@@ -121,7 +121,7 @@ impl Glass {
                 if ui.add(Button::new(t!("Все настройки", "More settings", zh: "更多设置", es: "Más ajustes", tr: "Diğer ayarlar", tw: "更多設定", uk: "Усі параметри")).width(half)).clicked() {
                     go = Some(false);
                 }
-                if ui.add(Button::new(t!("Готово", "Done", zh: "完成", es: "Listo", tr: "Bitti", tw: "完成", uk: "Готово")).prominent().width(half)).clicked() {
+                if ui.add(Button::new(t!("Готово", "Done", zh: "完成", es: "Listo", tr: "Tamam", tw: "完成", uk: "Готово")).prominent().width(half)).clicked() {
                     go = Some(true);
                 }
             });

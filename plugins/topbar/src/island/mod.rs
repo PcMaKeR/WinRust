@@ -1,10 +1,12 @@
 //! topbar: the island, a small black pill in the middle of the top of the primary screen that stays out of the way.
 //! At rest it is a tiny dim line (or nothing, or a pill with the clock: the setting), and clicks go through it.
 //! It grows by itself only to say that something changed, for a second or two and still click-through:
-//! the volume, the brightness, Caps Lock, Num Lock, the sound output, the charger, a new track, a reminder, a timer that ran out.
+//! the volume, the brightness, Caps Lock, Num Lock, Scroll Lock, the sound output, the charger, a new track, a reminder, a timer that ran out.
 //! It opens when the pointer rests on the top edge of the screen over it: the track with its position and
 //! previous / play-pause / next, or the time and date, and four buttons (mute, next sound output, screenshot, timer).
-//! A click keeps it open (a second click lets it go), a right click closes it. It hides while a fullscreen app runs.
+//! A click keeps it open (a second click lets it go), a right click closes it. It hides while a fullscreen app runs:
+//! only the answer to a key (the volume, the brightness, a lock key) still shows there, and not even that over a game
+//! that owns the screen.
 //!
 //! The window is layered with per-pixel alpha (UpdateLayeredWindow): GDI draws the content on an opaque canvas,
 //! GDI+ draws the pill's anti-aliased outline as a mask, and the mask becomes the alpha, so the corners stay smooth at
@@ -17,6 +19,7 @@ mod draw;
 mod feed;
 mod gfx;
 mod layout;
+mod screens;
 mod tick;
 mod wnd;
 
@@ -25,7 +28,7 @@ pub(crate) use feed::{keys, note, remind, update};
 use feed::{covered, poll_media, vol_glyph};
 use gfx::*;
 use layout::*;
-pub(crate) use layout::{hud_on, preview_size, SIZES};
+pub(crate) use layout::{alerting, alerts_enabled, hud_on, preview_size, SIZES};
 use layout::hit;
 use tick::*;
 pub(crate) use wnd::wake;
@@ -106,6 +109,30 @@ struct Hud {
     text: String,
     level: i32,
     until: u64,
+    paused: Option<u64>,
+    key: bool, // the answer to a key the user just pressed: shown over a fullscreen app as well (stays_away)
+}
+
+/// Who has the screen, as far as the island cares.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Screen {
+    Free,
+    Full,      // a fullscreen window: a video, a presentation, a borderless game
+    Exclusive, // a game that owns the screen: nothing may be raised over it
+}
+
+impl Hud {
+    fn hold(&mut self, now: u64, over: bool) {
+        if over {
+            self.paused.get_or_insert(now);
+        } else if let Some(start) = self.paused.take() {
+            self.until += now.saturating_sub(start);
+        }
+    }
+
+    fn expired(&self, now: u64) -> bool {
+        self.paused.is_none() && now >= self.until
+    }
 }
 
 struct State {
@@ -130,7 +157,7 @@ struct State {
     shown: bool,
     through: bool,   // clicks go through the window (always, unless it is open)
     dirty: bool,     // something it shows changed: draw at the next step
-    last_frame: u64, // the tick of the last animation step: the spring runs on real time
+    last_frame: Option<std::time::Instant>, // the tick of the last animation step: the spring runs on real time
     last_draw: u64,
     last_poll: u64,
     last_watch: u64,
@@ -142,16 +169,16 @@ struct State {
     out: String,
     ac: Option<bool>,
     bright: Option<i32>,
-    no_lcd: bool,
     last_bright: u64,
+    out_until: u64, // a screenshot is being taken: stay hidden until this tick
 }
 
 thread_local! {
     static ST: RefCell<State> = const { RefCell::new(State {
         hwnd: null_mut(), w: 0.0, h: 0.0, vw: 0.0, vh: 0.0, alpha: 0.0, hover: false, pinned: false, block: false, enter: 0, left: 0, pt: (0, 0), moved: 0,
-        hot: None, hud: None, track: String::new(), phase: 0.0, shown: false, through: true, dirty: false, last_frame: 0, last_draw: 0,
+        hot: None, hud: None, track: String::new(), phase: 0.0, shown: false, through: true, dirty: false, last_frame: None, last_draw: 0,
         last_poll: 0, last_watch: 0, last_top: 0, burst: 0, timer_end: 0, vol: None, out: String::new(), ac: None, bright: None,
-        no_lcd: false, last_bright: 0,
+        last_bright: 0, out_until: 0,
     }) };
 }
 thread_local! {
@@ -165,6 +192,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hovering_preserves_the_remaining_alert_time() {
+        let mut hud = Hud { glyph: "", text: String::new(), level: -1, until: 300, paused: None, key: false };
+        hud.hold(250, true);
+        hud.hold(720, true);
+        assert!(!hud.expired(720));
+        hud.hold(800, false);
+        assert!(!hud.expired(849));
+        assert!(hud.expired(850));
+    }
+
+    #[test]
     fn alerts_preserve_defaults_and_scale_independently() {
         assert!(!alerts_enabled(0, false));
         assert!(alerts_enabled(0, true));
@@ -174,6 +212,39 @@ mod tests {
         assert_eq!(alert_percent(4), 180);
         assert_eq!(alert_dims(1.5, false), (294.0, 42.0));
         assert_eq!(alert_dims(1.5, true), (294.0, 48.0));
+    }
+
+    #[test]
+    fn over_a_fullscreen_app_only_the_answer_to_a_key_shows() {
+        // nothing has the screen: whatever it has to say shows
+        assert!(!stays_away(Screen::Free, false) && !stays_away(Screen::Free, true));
+        // a video or a borderless game: the volume, the brightness and the lock keys still answer, the rest waits
+        assert!(stays_away(Screen::Full, false));
+        assert!(!stays_away(Screen::Full, true));
+        // a game that owns the screen: a window raised over it throws it out of full screen and minimizes it (#723)
+        assert!(stays_away(Screen::Exclusive, false) && stays_away(Screen::Exclusive, true));
+    }
+
+    #[test]
+    fn who_has_the_screen() {
+        assert_eq!(screen_of(false, false, false), Screen::Free);
+        assert_eq!(screen_of(false, true, false), Screen::Full);
+        assert_eq!(screen_of(false, true, true), Screen::Exclusive);
+        assert_eq!(screen_of(false, false, true), Screen::Free); // no fullscreen app in front: nothing to stay away from
+        // "Show over full-screen apps too": the island is asked to stay whatever is in front
+        assert_eq!(screen_of(true, true, false), Screen::Free);
+        assert_eq!(screen_of(true, true, true), Screen::Free);
+    }
+
+    #[test]
+    fn the_answer_to_a_key_is_told_from_the_other_changes() {
+        ST.with_borrow_mut(|s| {
+            s.flash(G_NOTE, "a track".into(), -1, 1000);
+            assert!(s.hud.as_ref().is_some_and(|h| !h.key));
+            s.answer(G_SUN, String::new(), 40, 1000);
+            assert!(s.hud.as_ref().is_some_and(|h| h.key && h.level == 40));
+            s.hud = None;
+        });
     }
 
     #[test]

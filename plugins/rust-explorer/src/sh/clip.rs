@@ -105,13 +105,26 @@ pub unsafe fn pad_group(src: *mut c_void) -> *mut c_void {
 pub fn clip_set(h: *mut c_void, paths: &[PathBuf], cut: bool) -> Result<()> {
     unsafe {
         let data: IDataObject = ui(HWND(h), paths)?;
+        set_preference(&data, if cut { DROPEFFECT_MOVE.0 } else { DROPEFFECT_COPY.0 })?;
+        OleSetClipboard(&data)
+    }
+}
+
+pub(super) fn set_preference(data: &IDataObject, effect: u32) -> Result<()> {
+    unsafe {
         let fmt = FORMATETC { cfFormat: RegisterClipboardFormatW(w!("Preferred DropEffect")) as u16, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
         let hg = GlobalAlloc(GMEM_MOVEABLE, 4)?;
-        *(GlobalLock(hg) as *mut u32) = if cut { DROPEFFECT_MOVE.0 } else { DROPEFFECT_COPY.0 };
+        let mut med = STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, u: STGMEDIUM_0 { hGlobal: hg }, pUnkForRelease: std::mem::ManuallyDrop::new(None) };
+        let ptr = GlobalLock(hg) as *mut u32;
+        if ptr.is_null() {
+            ReleaseStgMedium(&mut med);
+            return Err(E_OUTOFMEMORY.into());
+        }
+        *ptr = effect;
         let _ = GlobalUnlock(hg);
-        let med = STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, u: STGMEDIUM_0 { hGlobal: hg }, pUnkForRelease: std::mem::ManuallyDrop::new(None) };
-        data.SetData(&fmt, &med, true)?; // the data object owns the memory from here
-        OleSetClipboard(&data)
+        let result = data.SetData(&fmt, &med, true);
+        if result.is_err() { ReleaseStgMedium(&mut med); }
+        result
     }
 }
 
@@ -134,7 +147,9 @@ pub(super) fn preferred_drop_effect(o: &IDataObject) -> Option<u32> {
 /// What is on the system clipboard as files: (paths, cut?). None = no files there.
 /// Something Paste can take: files, shell items such as a phone's (#160), or virtual files such as RDP's (#617).
 /// Without any of them it is greyed out (#438).
-pub fn can_paste() -> bool {
+pub fn can_paste() -> bool { has_files() || crate::clipboard_file::available() }
+
+pub fn has_files() -> bool {
     unsafe {
         IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok()
             || has_clipboard_format(w!("Shell IDList Array"))
@@ -179,6 +194,31 @@ pub fn clip_text(h: *mut c_void, text: &str) -> Result<()> {
     }
 }
 
+/// The text on the clipboard. Waits for a program that holds the clipboard or is slow to give the text: for worker threads.
+pub fn clip_text_get() -> Option<String> {
+    use windows::Win32::System::{DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard}, Memory::GlobalSize};
+    unsafe {
+        IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).ok()?;
+        let mut tries = 0;
+        while OpenClipboard(None).is_err() {
+            tries += 1;
+            if tries == 10 { return None; }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let text = GetClipboardData(CF_UNICODETEXT.0 as u32).ok().and_then(|data| {
+            let hg = HGLOBAL(data.0);
+            let p = GlobalLock(hg) as *const u16;
+            if p.is_null() { return None; }
+            let units = std::slice::from_raw_parts(p, GlobalSize(hg) / 2);
+            let text = units.split(|&c| c == 0).next().map(String::from_utf16_lossy);
+            let _ = GlobalUnlock(hg);
+            text
+        });
+        let _ = CloseClipboard();
+        text
+    }
+}
+
 pub(super) struct Pidls(pub(super) Vec<*mut ITEMIDLIST>);
 impl Drop for Pidls { fn drop(&mut self) { for p in &self.0 { unsafe { CoTaskMemFree(Some(*p as *const c_void)) }; } } }
 
@@ -193,6 +233,11 @@ pub fn data_object_for(h: *mut c_void, paths: &[PathBuf]) -> Result<IDataObject>
 
 pub(super) fn selection_ui<T: Interface>(h: HWND, paths: &[PathBuf], desktop: bool) -> Result<T> {
     unsafe {
+        if desktop && paths.is_empty() {
+            // Right-click on empty desktop: the desktop folder's own background menu, with DesktopBackground\Shell extensions (#2584)
+            let folder: IShellFolder = SHGetDesktopFolder()?;
+            return folder.CreateViewObject(h);
+        }
         let mut abs = Pidls(vec![]);
         for p in paths {
             abs.0.push(SHGetIDListFromObject(&item(p)?)?);
@@ -225,3 +270,22 @@ pub(super) fn selection_ui<T: Interface>(h: HWND, paths: &[PathBuf], desktop: bo
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{CreatePopupMenu, DestroyMenu, GetMenuItemCount};
+
+    #[test]
+    fn empty_desktop_selection_is_the_desktop_background_menu() {
+        super::super::init();
+        unsafe {
+            let cm: IContextMenu = selection_ui(HWND::default(), &[], true).unwrap();
+            let menu = CreatePopupMenu().unwrap();
+            let loaded = cm.QueryContextMenu(menu, 0, 1, 0x7FFF, CMF_NORMAL);
+            let items = GetMenuItemCount(Some(menu));
+            DestroyMenu(menu).unwrap();
+            loaded.ok().unwrap();
+            assert!(items > 0);
+        }
+    }
+}

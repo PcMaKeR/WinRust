@@ -69,9 +69,9 @@ fn workshop(exe: &Path) -> Vec<Video> {
     v
 }
 
-/// A path as Wallpaper Engine and Windows write it, made comparable.
+/// A path as Wallpaper Engine and Windows write it, made comparable (including canonical `\\?\` paths).
 fn norm(p: &str) -> String {
-    p.replace('/', r"\").trim_end_matches('\\').to_lowercase()
+    super::remove::norm_video_path(p)
 }
 
 /// Whether Wallpaper Engine's `selected` file is the wallpaper `item`: a project is its whole folder (it names the
@@ -104,10 +104,10 @@ fn engine_selected(exe: &Path) -> Vec<String> {
     v
 }
 
-/// The wallpapers Wallpaper Engine shows on the display the rows act on (all of them for "All").
-pub(super) fn engine_shown(exe: &Path) -> Vec<String> {
+/// The wallpapers Wallpaper Engine shows on the `screen`th display (all of them for 0).
+pub(super) fn engine_shown(exe: &Path, screen: usize) -> Vec<String> {
     let all = engine_selected(exe);
-    match SCREEN.get() {
+    match screen {
         0 => all,
         n => all.into_iter().nth(n - 1).into_iter().collect(),
     }
@@ -164,6 +164,32 @@ pub(super) fn engine_play(exe: &Path, video: Option<&str>) {
             let _ = std::process::Command::new(&exe).args(args).creation_flags(NO_WINDOW).status();
         }
     });
+}
+
+/// Stops Wallpaper Engine on any monitor currently displaying `target` (never launches it).
+/// Returns whether any monitor matched.
+pub(crate) fn engine_stop_if(exe: &Path, target: &Path) -> bool {
+    use std::os::windows::process::CommandExt;
+    let target_s = target.to_string_lossy();
+    let monitors: Vec<usize> = engine_selected(exe)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, shown)| same(&target_s, shown))
+        .map(|(i, _)| i)
+        .collect();
+    if monitors.is_empty() {
+        return false;
+    }
+    const NO_WINDOW: u32 = 0x0800_0000;
+    if ["wallpaper64.exe", "wallpaper32.exe"].iter().any(|n| !winrust_common::proc::pids(n).is_empty()) {
+        for m in monitors {
+            let _ = std::process::Command::new(exe)
+                .args(["-control", "closeWallpaper", "-monitor", &m.to_string()])
+                .creation_flags(NO_WINDOW)
+                .status();
+        }
+    }
+    true
 }
 
 /// Wallpaper Engine's own window, to browse the Workshop or change a wallpaper's settings.

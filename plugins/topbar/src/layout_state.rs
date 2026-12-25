@@ -4,7 +4,6 @@
 use super::*;
 
 pub(crate) const SW_CLIP_TIMER: usize = 9;
-pub(crate) const SW_OUTSIDE_TIMER: usize = 10; // Task View grid: a click elsewhere closes it (#863)
 
 
 pub(crate) struct WorkFit {
@@ -43,6 +42,7 @@ pub(crate) struct Layout {
     pub(crate) lead: i32, // how many slots the row gives to search and Task View
     pub(crate) wid: (i32, i32), // the mods' widgets, between the tray icons and the system group
     pub(crate) clock: (i32, i32),
+    pub(crate) showdesk_x: i32, // the corner stays at the edge even when a player sits after the clock
     pub(crate) btn_x: Vec<i32>,
     pub(crate) btn_w: Vec<i32>,
     pub(crate) edge: bool, // the row starts at the bar's start end: the first button sits next to the screen edge
@@ -72,7 +72,7 @@ impl Layout {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum DragButton { Pin(Vec<u16>), Window(isize) }
-pub(crate) struct ButtonDrag { pub(crate) button: DragButton, pub(crate) press: TogglePress, pub(crate) new_instance: bool, pub(crate) start_x: i32, pub(crate) start_y: i32, pub(crate) moved: bool, pub(crate) grab: i32, pub(crate) cur_x: i32 } // grab: where on the button it was taken
+pub(crate) struct ButtonDrag { pub(crate) button: DragButton, pub(crate) new_instance: bool, pub(crate) start_x: i32, pub(crate) start_y: i32, pub(crate) moved: bool, pub(crate) grab: i32, pub(crate) cur_x: i32 } // grab: where on the button it was taken
 thread_local! { pub(crate) static BUTTON_DRAG: RefCell<Option<ButtonDrag>> = const { RefCell::new(None) }; }
 thread_local! { pub(crate) static TRAY_DRAG: RefCell<Option<String>> = const { RefCell::new(None) }; } // the tray icon held down
 
@@ -150,10 +150,7 @@ pub(crate) unsafe fn min_rect(info: usize, bar: HWND) -> bool {
     let mut got: ShellHookInfo = zeroed();
     let (mut low, mut top) = (0, 0);
     GetCurrentThreadStackLimits(&mut low, &mut top);
-    if !in_caller(info, &raw const got as usize, top) {
-        return false;
-    }
-    if ReadProcessMemory(me, info as *const _, &mut got as *mut _ as *mut _, size_of::<ShellHookInfo>(), null_mut()) == 0 || IsWindow(got.hwnd) == 0 {
+    if !in_caller(info, &raw const got as usize, top) || ReadProcessMemory(me, info as *const _, &mut got as *mut _ as *mut _, size_of::<ShellHookInfo>(), null_mut()) == 0 || IsWindow(got.hwnd) == 0 {
         return false;
     }
     let (w, l) = (got.hwnd, bar_layout(bar));
@@ -224,14 +221,18 @@ pub(crate) unsafe fn tip_cx(l: &Layout, h: i32) -> i32 {
         BELL => mac::bell_x(l) + mac::bell_w() / 2,
         SEARCH | TASKVIEW => l.lead_pos(h).unwrap_or(l.x0) + l.bw / 2,
         CLOCK => (l.clock.0 + l.clock.1) / 2,
-        SHOWDESK if win7() && !vert() => l.clock.1 + sc(showdesk_w() / 2),
-        SHOWDESK => l.clock.1 + sc(3),
+        SHOWDESK if win7() && !vert() => l.showdesk_x + sc(showdesk_w() / 2),
+        SHOWDESK => l.showdesk_x + sc(3),
         POW_R | POW_S | POW_H | KEYB => l.power.0 + power_keys().iter().position(|&k| k == h).unwrap_or(0) as i32 * sc(32) + sc(16),
         CPU_METER => l.wid.0 + widgets::meter_width() / 2,
         LANG => l.sys.0 + sc(lang_slot()) / 2,
-        WIFI_I => l.sys.0 + sc(lang_slot()) + sc(SYS_WIFI) / 2,
-        VOL_I => l.sys.0 + sc(lang_slot()) + sc(SYS_WIFI) + sc(SYS_VOL) / 2,
-        BAT_I => l.sys.0 + sc(lang_slot()) + sc(SYS_WIFI) + sc(SYS_VOL) + sc(SYS_BAT) / 2,
+        WIFI_I => l.sys.0 + sc(lang_slot()) + sc(net_slot()) / 2,
+        VOL_I => l.sys.0 + sc(lang_slot()) + sc(net_slot()) + sc(vol_slot()) / 2,
+        BAT_I => l.sys.0 + sc(lang_slot()) + sc(net_slot()) + sc(vol_slot()) + sc(SYS_BAT) / 2,
+        DEV_I if mac_dock() => {
+            let st = mac::status().0;
+            l.sys.0 + (st.dev_cut + st.w) / 2
+        }
         DEV_I => l.sys.1 - sc(SYS_END + SYS_DEV * devbat::list().len() as i32) / 2,
         t if (TAPP..TAPP + 100).contains(&t) => l.apps.0 + (t - TAPP - i32::from(!tray::chevron_shown())).max(0) * sc(24) + sc(12),
         i => l.btn_pos(i) + l.btn_width(i) / 2,
@@ -258,7 +259,9 @@ pub(crate) unsafe fn appbar_new(hwnd: HWND) {
 
 pub(crate) const ATTENTION_CHANGED: u32 = WM_APP + 38;
 
-pub(crate) fn attention_mode() -> attention::Mode { attention::Mode::from_opt(opt(Opt::Attention)) }
+pub(crate) fn attention_mode() -> attention::Mode {
+    if quiet::on() { attention::Mode::Off } else { attention::Mode::from_opt(opt(Opt::Attention)) }
+}
 
 pub(crate) fn flash_phase() -> bool { attention_mode().lit(FLASH_ON.get()) }
 

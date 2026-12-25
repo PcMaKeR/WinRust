@@ -2,7 +2,8 @@
 
 use super::*;
 use super::desktops::switch_desktop;
-use super::hook_match::{ShellHook, match_shell_hook, match_window_mgmt_hook, matches_emoji_hook, matches_win_q_fallback, owns_shell_hook};
+use super::hook::held_mods;
+use super::hook_match::{ShellHook, first_press, match_shell_hook, match_window_mgmt_hook, matches_emoji_hook, matches_win_q_fallback, owns_shell_hook};
 use super::synth::{queue_mask, suppress_start};
 
 pub(super) unsafe fn handle_shortcuts(k: &KBDLLHOOKSTRUCT, down0: bool) -> bool {
@@ -22,10 +23,7 @@ pub(super) unsafe fn handle_shortcuts(k: &KBDLLHOOKSTRUCT, down0: bool) -> bool 
         return true;
     }
     // the shortcuts are the configurable ones (rust-shortcuts); only the lock-free cached table is read here
-    let cur = (if held(VK_MENU) || k.flags & LLKHF_ALTDOWN != 0 { sc::MOD_ALT } else { 0 })
-        | (if held(VK_CONTROL) { sc::MOD_CONTROL } else { 0 })
-        | (if held(VK_SHIFT) { sc::MOD_SHIFT } else { 0 })
-        | (if held_win() { sc::MOD_WIN } else { 0 });
+    let cur = held_mods(k);
     let is = |a: Action| sc::cached(a).matches(cur, k.vkCode);
     // a key between Win/Alt down and up: no Start menu or window menu bar on release
     let eat_win = || {
@@ -56,7 +54,9 @@ pub(super) unsafe fn handle_shortcuts(k: &KBDLLHOOKSTRUCT, down0: bool) -> bool 
             if is(action) {
                 if down0 && WIN_HELD.swap(k.vkCode, Relaxed) != k.vkCode {
                     eat_win();
-                    PostMessageW(BAR.load(Relaxed) as HWND, SNIP, 8, command);
+                    if command != 6 || !crate::clip::route_pin() {
+                        PostMessageW(BAR.load(Relaxed) as HWND, SNIP, 8, command);
+                    }
                 }
                 return true;
             }
@@ -99,13 +99,14 @@ pub(super) unsafe fn handle_shortcuts(k: &KBDLLHOOKSTRUCT, down0: bool) -> bool 
                 crate::snip::Snip::Screen => 1,
                 crate::snip::Snip::Window => 3,
             };
-            PostMessageW(BAR.load(Relaxed) as HWND, SNIP, wp, 0);
+            // WIN_HELD above filters repeats until key-up. Identify the binding for this overlay.
+            PostMessageW(BAR.load(Relaxed) as HWND, SNIP, wp, k.vkCode as LPARAM);
         }
         return true;
     }
     // Win+1..9: the n-th app button of the bar (Windows 11 taskbar behaviour)
     if (0x31..=0x39).contains(&k.vkCode) && held_win() && !held(VK_CONTROL) && !held(VK_MENU) && !held(VK_SHIFT) {
-        if down0 {
+        if first_press(&WIN_HELD, k.vkCode, down0) {
             suppress_start(); // a key between Win down and up: no Start menu on release
             PostMessageW(BAR.load(Relaxed) as HWND, WIN_NUM, k.vkCode as usize - 0x31, 0);
         }
@@ -122,15 +123,18 @@ pub(super) unsafe fn handle_shortcuts(k: &KBDLLHOOKSTRUCT, down0: bool) -> bool 
             if down0 && WIN_HELD.swap(k.vkCode, Relaxed) != k.vkCode {
                 eat_win();
                 let need_win = cur & sc::MOD_WIN == 0;
-                std::thread::spawn(move || switch_desktop(if id == usize::MAX { PREV_DESKTOP.load(Relaxed) } else { id }, need_win));
+                crate::shared::spawn(move || switch_desktop(if id == usize::MAX { PREV_DESKTOP.load(Relaxed) } else { id }, need_win));
             }
             return true;
         }
     }
     // Win+Space / Win+Shift+Space: without explorer nobody switches the keyboard layout (Alt+Shift still works, the
     // system handles that one itself). Our own Start in front: the system switcher's request never reaches the elevated
-    // bar (UIPI drops it), so it is done here too (#105).
-    if (!system_switcher() || own_foreground()) && k.vkCode == VK_SPACE as u32 && held_win() && !held(VK_CONTROL) && !held(VK_MENU) {
+    // bar (UIPI drops it), so it is done here too (#105). Next to explorer its switcher is only the fallback (timer 7):
+    // it can stop reacting to the key until explorer restarts. One input method: nothing to switch, the key goes on.
+    if k.vkCode == VK_SPACE as u32 && held_win() && !held(VK_CONTROL) && !held(VK_MENU)
+        && lang::takes_win_space(lang::CAN_SWITCH.load(Relaxed), system_switcher(), own_foreground(), lang::OWN_SWITCH.load(Relaxed))
+    {
         if down0 {
             suppress_start(); // a key between Win down and up: no Start menu on release
             PostMessageW(BAR.load(Relaxed) as HWND, NEXT_LANG, held(VK_SHIFT) as usize, 0);
@@ -146,11 +150,11 @@ pub(super) unsafe fn handle_shortcuts(k: &KBDLLHOOKSTRUCT, down0: bool) -> bool 
                 if down0 && WIN_HELD.swap(k.vkCode, Relaxed) != k.vkCode {
                     eat_win();
                     match act {
-                        ShellHook::Files => { std::thread::spawn(|| unsafe { open(&wide(winrust_common::THIS_PC)); }); }
+                        ShellHook::Files => { crate::shared::spawn(|| unsafe { open(&wide(winrust_common::THIS_PC)); }); }
                         // Show desktop: the shortcut alone may be primary-only (setting read on each press)
-                        ShellHook::Desktop => { std::thread::spawn(winrust_common::desktop::toggle_shortcut); }
-                        ShellHook::Settings => { std::thread::spawn(|| winrust_common::settings::open("ms-settings:")); }
-                        ShellHook::Terminal => { std::thread::spawn(|| unsafe { open_terminal(); }); }
+                        ShellHook::Desktop => { crate::shared::spawn(winrust_common::desktop::toggle_shortcut); }
+                        ShellHook::Settings => { crate::shared::spawn(|| winrust_common::settings::open("ms-settings:")); }
+                        ShellHook::Terminal => { crate::shared::spawn(|| unsafe { open_terminal(); }); }
                     }
                 }
                 return true;
@@ -159,7 +163,7 @@ pub(super) unsafe fn handle_shortcuts(k: &KBDLLHOOKSTRUCT, down0: bool) -> bool 
     }
     // Win+R: always our Run box, also while Explorer runs (lent to Settings, or not replaced): its own box is the plain one
     if is(Action::SearchRun) {
-        if down0 && WIN_HELD.swap(k.vkCode, Relaxed) != k.vkCode {
+        if first_press(&WIN_HELD, k.vkCode, down0) {
             eat_win();
             run_box();
         }
@@ -169,10 +173,9 @@ pub(super) unsafe fn handle_shortcuts(k: &KBDLLHOOKSTRUCT, down0: bool) -> bool 
     if is(Action::SearchWinS) || matches_win_q_fallback(&sc::cached_table(), cur, k.vkCode) {
         let h = launcher_hwnd();
         if !h.is_null() {
-            if down0 {
+            if first_press(&WIN_HELD, k.vkCode, down0) {
                 eat_win();
-                allow_fg(h);
-                PostMessageW(h, WM_HOTKEY, 1, 0); // id 1: search mode, like Win+S
+                show_launcher(h, LAUNCHER_SEARCH);
             }
             return true;
         }
@@ -180,7 +183,7 @@ pub(super) unsafe fn handle_shortcuts(k: &KBDLLHOOKSTRUCT, down0: bool) -> bool 
     // Win+V: clipboard history is Explorer's; without it, ours (#171)
     // (a shortcut of the user's own is ours also while Explorer runs: Explorer does not know it)
     if (!EXPLORER_UP.load(Relaxed) || sc::cached(Action::BarClip) != Action::BarClip.default()) && is(Action::BarClip) {
-        if down0 {
+        if first_press(&WIN_HELD, k.vkCode, down0) {
             eat_win();
             PostMessageW(BAR.load(Relaxed) as HWND, WIN_V, 0, 0);
         }
@@ -189,7 +192,7 @@ pub(super) unsafe fn handle_shortcuts(k: &KBDLLHOOKSTRUCT, down0: bool) -> bool 
     // Win+. / Win+;: emoji picker is Explorer's; without it, ours (#581)
     // (a shortcut of the user's own is ours also while Explorer runs: Explorer does not know it)
     if matches_emoji_hook(&sc::cached_table(), cur, k.vkCode, EXPLORER_UP.load(Relaxed)) {
-        if down0 {
+        if first_press(&WIN_HELD, k.vkCode, down0) {
             eat_win();
             PostMessageW(BAR.load(Relaxed) as HWND, WIN_EMOJI, 0, 0);
         }

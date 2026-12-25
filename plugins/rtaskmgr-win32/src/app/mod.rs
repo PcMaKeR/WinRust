@@ -10,14 +10,21 @@ use winapi::um::winuser::*;
 
 mod actions;
 mod clicks;
+mod columns;
 mod keyboard;
 mod layout;
 mod lifecycle;
 mod menus;
 mod mouse;
+mod navigate;
 mod row_actions;
+mod search_edit;
 
+pub use columns::HeadDrag;
+pub use layout::{REPAINT_TIMER, TOAST_TIMER};
 pub use menus::set_menu_theme;
+pub use navigate::{EDIT_KEYS, LIST_KEYS};
+pub(crate) use search_edit::new_search_edit;
 #[cfg(test)]
 pub use row_actions::descendants;
 
@@ -25,6 +32,7 @@ pub use row_actions::descendants;
 pub enum Btn {
     RunTask,
     EndTask,
+    Restart,
     Efficiency,
     More,
     SvcStart,
@@ -42,6 +50,7 @@ pub enum Hit {
     NavToggle,
     Nav(usize),
     Button(Btn),
+    /// The number of the header among the shown ones (`Lay::cols`).
     Header(usize),
     /// Граница колонки i (между i-1 и i) — тянется мышью.
     ColResize(usize),
@@ -70,6 +79,8 @@ pub struct Lay {
     pub body: R,
     pub header: R,
     pub rows_area: R,
+    /// The shown columns, left to right, as indices in `columns()`; `col_x` has their borders, one more than columns.
+    pub cols: Vec<usize>,
     pub col_x: Vec<i32>,
     pub vbar: R,
     pub perf_list: R,
@@ -110,6 +121,7 @@ pub struct Ui {
     pub last_click: Option<(Instant, String)>,
     /// Перетаскивание границы колонки: (граница i, x нажатия, ширина колонки i-1 в начале).
     pub col_drag: Option<(usize, i32, f64)>,
+    pub head_drag: Option<HeadDrag>,
     /// Открыто ли окно «Запустить новую задачу» (текст живёт в настоящем поле ввода).
     pub run: bool,
 }
@@ -130,6 +142,7 @@ impl Ui {
 pub enum Act {
     RunTask,
     EndTask,
+    Restart,
     EndTree,
     Efficiency,
     Suspend(bool),
@@ -154,6 +167,7 @@ pub enum Act {
     ToggleAutostart,
     ToggleEtw,
     ToggleGpuTemp,
+    ToggleAskEnd,
     ShowWindow,
     RelaunchAdmin,
     Exit,
@@ -166,6 +180,8 @@ pub enum Act {
     RefreshNow,
     SetSpeed(u8),
     CopyPerf,
+    ToggleCol(usize),
+    ResetCols,
 }
 
 /// `Ui::last_click` key of a click on the Performance graph (double-click there toggles the graph summary view).
@@ -202,7 +218,12 @@ pub struct App {
     pub search_rect: Cell<R>,
     pub run_rect: Cell<R>,
     pub last_tick: Cell<Instant>,
+    /// A reading of the system runs in the background; its result comes through `gathered` with a `GATHERED` message.
+    pub gathering: Cell<bool>,
+    pub gathered: (std::sync::mpsc::Sender<Gathered>, std::sync::mpsc::Receiver<Gathered>),
 }
+
+pub const GATHERED: u32 = WM_APP + 0x51;
 
 pub(super) fn layout_log_path() -> Option<&'static std::ffi::OsString> {
     static P: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
@@ -272,7 +293,7 @@ mod tests {
     #[test]
     fn priority_rule_selection_requires_one_noncritical_executable() {
         let proc = |pid, name: &str| Proc {
-            pid, ppid: 0, name: name.into(), exe: None, cpu: 0.0, avg: 0.0,
+            pid, ppid: 0, name: name.into(), exe: None, cmd: String::new(), start_time: 0, cpu: 0.0, avg: 0.0,
             mem: 0, commit: 0, disk: 0.0, net: 0.0, gpu: 0.0,
             reasons: vec![], title: None, user: String::new(),
         };
@@ -301,5 +322,40 @@ mod tests {
         got.sort();
         assert_eq!(got, vec![1, 2, 3, 4]);
         assert_eq!(descendants(&parents, &[9]), vec![9]);
+    }
+
+    #[test]
+    fn filter_non_critical_drops_protected_names_case_insensitively() {
+        let proc = |pid, name: &str| Proc {
+            pid, ppid: 0, name: name.into(), exe: None, cmd: String::new(), start_time: 0, cpu: 0.0, avg: 0.0,
+            mem: 0, commit: 0, disk: 0.0, net: 0.0, gpu: 0.0,
+            reasons: vec![], title: None, user: String::new(),
+        };
+        let procs = vec![proc(1, "CSRSS.EXE"), proc(2, "lsass.exe"), proc(3, "notepad.exe")];
+        let mut pids = vec![1, 2, 3, 99];
+        row_actions::filter_non_critical(&procs, &mut pids);
+        assert_eq!(pids, vec![3, 99]);
+    }
+
+    #[test]
+    fn tree_pids_uses_proc_start_times_without_locking_sources() {
+        let proc = |pid, ppid, name: &str, start_time| Proc {
+            pid, ppid, name: name.into(), exe: None, cmd: String::new(), start_time, cpu: 0.0, avg: 0.0,
+            mem: 0, commit: 0, disk: 0.0, net: 0.0, gpu: 0.0,
+            reasons: vec![], title: None, user: String::new(),
+        };
+        let procs = vec![
+            proc(1, 0, "root.exe", 100),
+            proc(2, 1, "child.exe", 150),
+            proc(3, 2, "grandchild.exe", 150),
+            proc(4, 1, "reused.exe", 50),
+            proc(5, 1, "LSASS.EXE", 200),
+            proc(6, 5, "under_crit.exe", 250),
+            proc(7, 99, "orphan.exe", 300),
+        ];
+        let mut got = row_actions::tree_pids(&procs, &[1]);
+        got.sort();
+        assert_eq!(got, vec![1, 2, 3]);
+        assert_eq!(row_actions::tree_pids(&procs, &[99]), vec![99]);
     }
 }

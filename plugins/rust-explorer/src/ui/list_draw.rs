@@ -78,6 +78,69 @@ pub(crate) unsafe fn clear_below_rows(list: HWND, dc: HDC, cr: RECT, count: isiz
     }
 }
 
+/// Width of the usage bar in This PC's "Free space" column.
+pub(crate) const USAGE_W: i32 = 110;
+
+/// The colour of a row or tile card: the selection (stronger while the list has the focus), a soft one under the pointer.
+pub(crate) fn card_bg(sel: bool, hot: bool, focus: bool) -> u32 {
+    match (sel, focus) {
+        (true, true) => mix(listbg(), pal().accent, if hot { 0.26 } else { 0.20 }),
+        (true, false) => mix(listbg(), pal().text, 0.10),
+        _ if hot => mix(listbg(), pal().text, 0.055),
+        _ => listbg(),
+    }
+}
+
+/// Draws the shortcut arrow over the visible .lnk/.url rows, after the list painted them: details rows keep their icon
+/// at the column's offset, the other views are asked for the icon's rect (scrolling, grouping, zoom).
+pub(crate) unsafe fn draw_link_arrows(list: HWND, dc: HDC, cr: RECT, details: bool) {
+    let n = SendMessageW(list, LVM_GETITEMCOUNT, 0, 0) as isize; if n <= 0 { return; }
+    let top = (SendMessageW(list, LVM_GETTOPINDEX, 0, 0) as isize).max(0);
+    let per_page = (SendMessageW(list, LVM_FIRST + 36, 0, 0) as isize).max(16); // LVM_GETCOUNTERPERPAGE
+    let end = (top + per_page * 2 + 8).min(n);
+    let (iw, ih, spacing) = if details {
+        let himl = SendMessageW(list, LVM_GETIMAGELIST, LVSIL_SMALL as usize, 0);
+        let (mut iw, mut ih) = (0, 0);
+        if himl != 0 { ImageList_GetIconSize(himl as _, &mut iw, &mut ih); }
+        (iw, ih, compact::cur())
+    } else {
+        (0, 0, compact::cur())
+    };
+    let mut i = top;
+    while i < end {
+        let link = ST.with(|c| c.try_borrow().ok().and_then(|st| {
+            let r = st.rows.get(i as usize)?;
+            (!r.hdr && !(this_pc(&st.dir) && !searching()) && crate::desk_arrow::is_shortcut_name(&r.name)).then_some(())
+        }).is_some());
+        if link {
+            if details {
+                let mut r = RECT { left: LVIR_BOUNDS as i32, ..std::mem::zeroed() };
+                if iw > 0 && ih > 0 && SendMessageW(list, LVM_GETITEMRECT, i as usize, &mut r as *mut _ as isize) != 0
+                    && r.bottom > 0 && r.right > 0 && r.top < cr.bottom && r.left < cr.right
+                {
+                    // same placement as the row painter in CDDS_ITEMPREPAINT
+                    let (pt, pb) = (r.top + sc(spacing.card_top), r.bottom - sc(spacing.card_bottom));
+                    let (ix, iy) = (r.left + sc(16), (pt + pb - ih) / 2);
+                    let px = iw.min(ih);
+                    crate::desk_arrow::draw_overlay(dc, ix, iy + (ih - px), px);
+                }
+            } else {
+                let mut r = RECT { left: LVIR_ICON as i32, ..std::mem::zeroed() };
+                if SendMessageW(list, LVM_GETITEMRECT, i as usize, &mut r as *mut _ as isize) != 0
+                    && r.bottom > 0 && r.right > 0 && r.top < cr.bottom && r.left < cr.right
+                {
+                    let (w, h) = (r.right - r.left, r.bottom - r.top);
+                    let px = w.min(h);
+                    // the grouped icon view puts transparent rows above its square picture: the arrow stays on the picture
+                    let y = if h > w + 2 { r.bottom - px } else { r.top };
+                    if px > 0 { crate::desk_arrow::draw_overlay(dc, r.left, y, px); }
+                }
+            }
+        }
+        i += 1;
+    }
+}
+
 /// The details rows, painted by hand (NM_CUSTOMDRAW of the list): a rounded accent pill with a marker for the selection,
 /// a soft one under the pointer, the name bright and the rest dimmed. The thumbnail view keeps the list's own drawing.
 pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
@@ -85,7 +148,8 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
     let list = cd.nmcd.hdr.hwndFrom;
     let (drives, thumbs, grouped_icons) = ST.with(|c| c.try_borrow().map_or((false, true, false), |s| (this_pc(&s.dir) && !searching(), s.thumbs, s.grouped_icons && s.glist == list)));
     if grouped_icons { return grouped_icons_draw(lp); } // the system list's date headings, repainted like the details ones
-    if thumbs && !drives {
+    if thumbs && drives { return drive_tiles::draw(cd); }
+    if thumbs {
         // the list paints the pictures and labels; the drag box sits above them
         return match cd.nmcd.dwDrawStage {
             CDDS_PREPAINT => CDRF_NOTIFYPOSTPAINT as isize,
@@ -93,6 +157,7 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
                 let list = cd.nmcd.hdr.hwndFrom;
                 let mut cr: RECT = std::mem::zeroed();
                 GetClientRect(list, &mut cr);
+                draw_link_arrows(list, cd.nmcd.hdc, cr, false);
                 if let Some(mr) = marquee_rect_for(list) { draw_marquee(cd.nmcd.hdc, cr, mr); }
                 CDRF_DODEFAULT as isize
             }
@@ -140,6 +205,7 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
                 DeleteObject(f_big);
                 DeleteObject(f_txt);
             }
+            draw_link_arrows(list, dc, cr, true);
             if let Some(mr) = marquee_rect_for(list) {
                 draw_marquee(dc, rc(0, top, cr.right, cr.bottom), mr); // the drag box sits above the margins and the rows
             }
@@ -151,9 +217,9 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
                 let st = c.try_borrow().ok()?;
                 let r = st.rows.get(i)?;
                 let fetch = (r.icon < 0 && !r.hdr).then(|| (st.dir.clone(), r.name.clone(), r.dir));
-                Some((r.name.clone(), r.dir, r.time, r.size, r.icon, r.hdr, r.grp, fetch))
+                Some((r.name.clone(), r.dir, r.shown_time(), r.size, r.icon, r.hdr, fetch))
             });
-            let Some((name, is_dir, time, size, mut icon, hdr, grp, fetch)) = row else { return CDRF_DODEFAULT as isize };
+            let Some((name, is_dir, time, size, mut icon, hdr, fetch)) = row else { return CDRF_DODEFAULT as isize };
             if let Some((dir, fname, fdir)) = fetch {
                 icon = icon_soon(GetParent(list), &dir, i, &fname, fdir);
             }
@@ -166,8 +232,8 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
             FillRect(dc, &row_r, b);
             DeleteObject(b);
             if hdr {
-                // a date heading: a chevron (folded / unfolded) and its name in the accent colour, never highlighted
-                let folded = ST.with_borrow(|st| (st.collapsed >> (grp.clamp(0, 7) as u8)) & 1 != 0);
+                // a group heading: a chevron (folded / unfolded) and its name in the accent colour, never highlighted
+                let folded = ST.with_borrow(|st| st.collapsed.contains(&name[1..]));
                 draw_group_heading(dc, rc(r.left, r.top, right, r.bottom), &name[1..], folded, ROWHOT.get() == i as isize);
                 return CDRF_SKIPDEFAULT as isize;
             }
@@ -176,12 +242,7 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
             let focus = GetFocus() == list;
             let spacing = compact::cur();
             let pill = rc(sc(CARD_X), r.top + sc(spacing.card_top), right - sc(CARD_X), r.bottom - sc(spacing.card_bottom));
-            let bg = match (sel, focus) {
-                (true, true) => mix(listbg(), pal().accent, if hot { 0.26 } else { 0.20 }),
-                (true, false) => mix(listbg(), pal().text, 0.10),
-                _ if hot => mix(listbg(), pal().text, 0.055),
-                _ => listbg(),
-            };
+            let bg = card_bg(sel, hot, focus);
             if clip == clipcue::COPY {
                 // a copied file waiting to be pasted: a thin accent outline round the row
                 fill(dc, pill, mix(listbg(), pal().accent, 0.55), sc(10));
@@ -218,6 +279,13 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
             let dim = if sel { mix(pal().dim, pal().text, 0.45) } else { pal().dim };
             let details = if drives { drive_text(&name, 1) } else { friendly_date(time) };
             text(dc, &details, rc(x[1] + sc(10), pill.top, x[2] - sc(8), pill.bottom), dim, DT_LEFT);
+            if let Some(cap) = if drives { drive_info(&name).and_then(|d| d.2) } else { None } {
+                // how full the drive is, right of its free space; a column too narrow for both keeps the number
+                let (right, mid) = (x[2] - sc(10), (pill.top + pill.bottom) / 2);
+                if x[1] + sc(20) + label_width(dc, &details) <= right - sc(USAGE_W) {
+                    usage_bar(dc, rc(right - sc(USAGE_W), mid - sc(3), right, mid - sc(3) + sc(7)), bg, cap);
+                }
+            }
             let kind = if drives { drive_text(&name, 2) } else { type_text(&name, is_dir) };
             text(dc, &kind, rc(x[2] + sc(10), pill.top, x[3] - sc(8), pill.bottom), dim, DT_LEFT | DT_PATH_ELLIPSIS);
             if drives || size != SIZE_UNKNOWN { // folders show their size once the background walk has found it

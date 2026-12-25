@@ -65,31 +65,102 @@ pub(super) fn cal_grid(y: i32, m: i32) -> (i32, i32) {
     (first, dim)
 }
 
+/// Compare local calendar dates, not elapsed hours across a clock change.
+pub(super) fn day_distance(today: (i32, i32, i32), picked: (i32, i32, i32)) -> Option<String> {
+    let serial = |(y, m, d)| crate::lunar::days_from_civil(y, m as u32, d as u32);
+    let delta = serial(picked) - serial(today);
+    let n = delta.abs();
+    match delta.cmp(&0) {
+        std::cmp::Ordering::Equal => None,
+        std::cmp::Ordering::Greater => Some(tf!("Дней до даты: {n}", "Days ahead: {n}",
+            ja: "あと{n}日", pt: "Dias restantes: {n}", zh: "距今天还有 {n} 天", tw: "距今天還有 {n} 天",
+            cs: "Zbývá dní: {n}", es: "Días restantes: {n}", de: "Tage bis dahin: {n}", fr: "Jours restants : {n}",
+            tr: "Kalan gün: {n}", ko: "오늘부터 {n}일 후", uk: "Днів до дати: {n}")),
+        std::cmp::Ordering::Less => Some(tf!("Дней назад: {n}", "Days ago: {n}",
+            ja: "{n}日前", pt: "Dias atrás: {n}", zh: "距今天已过 {n} 天", tw: "距今天已過 {n} 天",
+            cs: "Uplynulo dní: {n}", es: "Días transcurridos: {n}", de: "Tage zuvor: {n}", fr: "Jours écoulés : {n}",
+            tr: "Geçen gün: {n}", ko: "오늘부터 {n}일 전", uk: "Днів тому: {n}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calendar_distance_counts_civil_days_in_both_directions() {
+        let leap = (2024, 2, 29);
+        assert_eq!(day_distance(leap, leap), None);
+        assert_eq!(day_distance((2024, 2, 28), (2024, 3, 1)).as_deref(), Some("Дней до даты: 2"));
+        assert_eq!(day_distance((2024, 3, 1), leap).as_deref(), Some("Дней назад: 1"));
+        assert_eq!(day_distance((2025, 1, 1), (2024, 12, 31)).as_deref(), Some("Дней назад: 1"));
+        assert_eq!(day_distance((2023, 12, 31), (2024, 12, 31)).as_deref(), Some("Дней до даты: 366"));
+    }
+}
+
 /// The day the reminders are for: the one clicked in the month, else today.
 pub(super) fn pick_day() -> (i32, i32, i32) {
     let p = SELDAY.get();
     if p.0 == 0 { let n = crate::rem::now(); (n.0, n.1, n.2) } else { p }
 }
 
+/// The heading over the reminders: the picked day, with its name or kind when the user's file marks it. The name needs the
+/// room of the word "Reminders".
+pub(super) fn day_heading(picked: (i32, i32, i32), day: Option<&crate::days::Day>) -> String {
+    let month = month_title(picked.0, picked.1);
+    let date = match winrust_common::lang!() {
+        winrust_common::Lang::Ja | winrust_common::Lang::Zh | winrust_common::Lang::ZhTw => format!("{month}{}日", picked.2),
+        _ => format!("{} {month}", picked.2),
+    };
+    let Some(day) = day else {
+        return format!("{} · {date}", t!("Напоминания", "Reminders", ja: "リマインダー", pt: "Lembretes", zh: "提醒", es: "Recordatorios", tw: "提醒", uk: "Нагадування", fr: "Rappels", de: "Erinnerungen", tr: "Anımsatıcılar"));
+    };
+    let kind = if day.off {
+        t!("Выходной", "Day off", ja: "休日", pt: "Dia de folga", zh: "休息日", es: "Día libre", de: "Freier Tag", fr: "Jour chômé", tr: "Tatil günü", tw: "休假日", ko: "쉬는 날", uk: "Вихідний")
+    } else {
+        t!("Рабочий день", "Working day", ja: "出勤日", pt: "Dia útil", zh: "工作日", es: "Día laborable", de: "Arbeitstag", fr: "Jour travaillé", tr: "İş günü", tw: "上班日", ko: "근무일", uk: "Робочий день")
+    };
+    format!("{date} · {}", if day.label.is_empty() { kind } else { &day.label })
+}
+
 /// The input pill, its Add button, and the delete button of reminder row `i`.
-pub(super) fn rem_input(w: i32) -> RECT { r(16, CAL_H + 38, w - 72, CAL_H + 68) }
+pub(super) fn rem_input(w: i32) -> RECT { r(16, CAL_H + 38, w - 108, CAL_H + 68) }
 
 pub(super) fn rem_add(w: i32) -> RECT { r(w - 66, CAL_H + 38, w - 16, CAL_H + 68) }
 
 pub(super) fn rem_del(w: i32, i: i32) -> RECT { r(w - 44, CAL_H + 74 + 30 * i, w - 18, CAL_H + 100 + 30 * i) }
 
+/// The repeat button at the right of the title: its glyph alone, or how the reminder being typed repeats.
+pub(super) fn rem_every(w: i32) -> RECT { r(if every_label(REM_EVERY.get()).is_empty() { w - 44 } else { w - 122 }, CAL_H + 6, w - 16, CAL_H + 34) }
+
+pub(super) fn every_label(e: crate::rem::Every) -> &'static str {
+    use crate::rem::Every;
+    match e {
+        Every::Once => "",
+        Every::Day => t!("Ежедневно", "Daily", ja: "毎日", pt: "Diário", zh: "每天", es: "Diario", de: "Täglich", fr: "Chaque jour", tr: "Her gün", tw: "每天", ko: "매일", uk: "Щодня"),
+        Every::Week => t!("Еженедельно", "Weekly", ja: "毎週", pt: "Semanal", zh: "每周", es: "Semanal", de: "Wöchentlich", fr: "Chaque semaine", tr: "Her hafta", tw: "每週", ko: "매주", uk: "Щотижня"),
+        Every::Month(_) => t!("Ежемесячно", "Monthly", ja: "毎月", pt: "Mensal", zh: "每月", es: "Mensual", de: "Monatlich", fr: "Chaque mois", tr: "Her ay", tw: "每月", ko: "매월", uk: "Щомісяця"),
+    }
+}
+
 /// Adds what is typed as a reminder for the picked day (Enter / the Add button).
 pub(super) fn rem_commit() {
     let text = REM_TEXT.take();
     let now = crate::rem::now();
-    match crate::rem::parse(&text, pick_day(), now) {
+    match crate::rem::parse(&text, pick_day(), now).map(|r| crate::rem::repeating(r, REM_EVERY.get(), now)) {
         // a time already gone would fire at once and vanish: refuse it and say so
         Some(r) if r.at <= now => {
             REM_TEXT.set(text);
             REM_PAST.set(true);
         }
-        Some(r) => crate::rem::add(r),
-        None => REM_TEXT.set(text),
+        Some(r) => {
+            REM_EVERY.set(crate::rem::Every::Once);
+            crate::rem::add(r);
+        }
+        None => {
+            REM_PAST.set(crate::rem::bad_time(&text));
+            REM_TEXT.set(text);
+        }
     }
 }
 
@@ -126,18 +197,59 @@ pub(super) struct CalendarPage {
     picked: (i32, i32, i32),
     mini: bool,
     scale: i32,
+    every: crate::rem::Every,
     pub(super) marks: u32,
+    pub(super) days: Vec<crate::days::Day>, // the shown month's marked days (topbar-days.txt)
+    pub(super) picked_day: Option<crate::days::Day>,
     pub(super) reminders: Vec<crate::rem::Rem>,
     pub(super) notes: Option<Vec<crate::notif::Note>>,
+    pub(super) first: usize,
+    pub(super) total: usize,
+    reading: Option<u32>,
 }
 
 thread_local! {
     static PAGE: RefCell<std::rc::Rc<CalendarPage>> = RefCell::default();
     static HITS: RefCell<Vec<(RECT, Act)>> = const { RefCell::new(Vec::new()) };
+    static FIRST: Cell<usize> = const { Cell::new(0) };
+    static WHEEL: Cell<i32> = const { Cell::new(0) };
 }
 
 pub(super) fn calendar_page() -> std::rc::Rc<CalendarPage> {
     PAGE.with_borrow(std::rc::Rc::clone)
+}
+
+pub(super) fn reset_notes() {
+    FIRST.set(0);
+    WHEEL.set(0);
+    READING.set(None);
+}
+
+fn note_start(first: usize, total: usize, steps: i32) -> usize {
+    first.saturating_add_signed(steps as isize).min(total.saturating_sub(crate::notif::ROWS))
+}
+
+/// The wheel message has screen coordinates. Only the card viewport consumes it.
+pub(super) unsafe fn wheel_notes(hw: HWND, mut pt: POINT, delta: i32) {
+    if CAL_MINI.get() || ScreenToClient(hw, &mut pt) == 0 || pt.x < 0 || pt.x >= sc(CAL_W)
+        || pt.y < sc(NOTE_Y + 40) || pt.y >= sc(NOTE_Y + NOTES_H - 8) {
+        return;
+    }
+    if READING.get().is_some() {
+        NOTE_SCROLL.set((NOTE_SCROLL.get() - sc(36) * delta / 120).max(0));
+    } else {
+        let ticks = WHEEL.get() - delta;
+        WHEEL.set(ticks % 120);
+        let page = calendar_page();
+        let first = note_start(page.first, page.total, ticks / 120);
+        if first == page.first {
+            return;
+        }
+        FIRST.set(first);
+        refresh_calendar();
+        hover_calendar(hw);
+    }
+    InvalidateRect(hw, null(), 0);
 }
 
 pub(super) fn refresh_calendar() -> bool {
@@ -145,13 +257,29 @@ pub(super) fn refresh_calendar() -> bool {
     let picked = pick_day();
     let month = CAL.get();
     let mini = CAL_MINI.get();
+    // Copy only the cards in view. An incoming notification must not evict the open body.
+    let mut total = 0;
+    let mut first = 0;
+    let notes = if mini { None } else {
+        crate::notif::LIST.lock().unwrap().as_ref().map(|list| {
+            total = list.len();
+            first = note_start(FIRST.get(), total, 0);
+            FIRST.set(first);
+            if let Some(open) = list.iter().find(|n| Some(n.id) == READING.get()) {
+                return vec![open.clone()];
+            }
+            READING.set(None);
+            list.iter().skip(first).take(crate::notif::ROWS).cloned().collect()
+        })
+    };
     let next = CalendarPage {
         month, today: (n.0, n.1, n.2), picked, mini, scale: sc(96),
+        every: REM_EVERY.get(),
         marks: crate::rem::marked_days(month),
+        days: crate::days::of_month(month),
+        picked_day: crate::days::on(picked),
         reminders: if mini { Vec::new() } else { crate::rem::on_day(picked) },
-        notes: if mini { None } else {
-            crate::notif::LIST.lock().unwrap().as_ref().map(|v| v.iter().take(crate::notif::ROWS).cloned().collect())
-        },
+        notes, first, total, reading: READING.get(),
     };
     if *calendar_page() == next { return false; }
     PAGE.set(std::rc::Rc::new(next));
@@ -160,6 +288,10 @@ pub(super) fn refresh_calendar() -> bool {
 }
 
 pub(super) fn calendar_hit(x: i32, y: i32) -> Option<(RECT, Act)> {
+    if !CAL_MINI.get() {
+        let preset = quick_time::hit(x, y);
+        if quick_time::open() || preset.is_some() { return preset; }
+    }
     HITS.with_borrow(|v| v.iter().rev().copied().find(|(r, _)| x >= r.left && x < r.right && y >= r.top && y < r.bottom))
 }
 
@@ -170,5 +302,31 @@ pub(super) unsafe fn hover_calendar(hw: HWND) {
         if OVER.replace(item) != item {
             InvalidateRect(hw, null(), 0);
         }
+    }
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::{day_heading, note_start};
+
+    #[test]
+    fn heading_names_only_a_day_from_the_file() {
+        let mut day = crate::days::Day { date: (2026, 10, 1), off: true, label: "National Day".into() };
+        assert_eq!(day_heading(day.date, None), "Напоминания · 1 Октябрь 2026");
+        assert_eq!(day_heading(day.date, Some(&day)), "1 Октябрь 2026 · National Day");
+        day.label.clear();
+        assert_eq!(day_heading(day.date, Some(&day)), "1 Октябрь 2026 · Выходной");
+        day.off = false;
+        assert_eq!(day_heading(day.date, Some(&day)), "1 Октябрь 2026 · Рабочий день");
+    }
+
+    #[test]
+    fn notification_page_stays_full_and_reclamps_after_dismissals() {
+        let rows = crate::notif::ROWS;
+        assert_eq!(note_start(0, rows + 3, 1), 1);
+        assert_eq!(note_start(1, rows + 3, 8), 3);
+        assert_eq!(note_start(3, rows + 1, 0), 1);
+        assert_eq!(note_start(1, rows, -3), 0);
+        assert_eq!(note_start(1, 0, 0), 0);
     }
 }

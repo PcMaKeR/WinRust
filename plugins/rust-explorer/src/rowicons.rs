@@ -124,7 +124,7 @@ pub(super) fn forget_asked() {
 mod tests {
     use super::*;
 
-    fn row_named(name: &str, icon: i32) -> Row { Row { name: name.into(), dir: false, size: 0, time: 0, icon, thumb: -2, hdr: false, grp: -1 } }
+    fn row_named(name: &str, icon: i32) -> Row { Row { display_date: None, name: name.into(), dir: false, size: 0, time: 0, icon, thumb: -2, hdr: false, grp: -1 } }
     fn found(dir: &str, i: usize, name: &str) -> Found { Found { dir: dir.into(), i, name: name.into(), is_dir: false, icon: 7 } }
 
     #[test]
@@ -145,9 +145,9 @@ mod tests {
         assert_eq!(st.rows[0].icon, ICON_ASKED);
         assert_eq!(place(st, &found(r"C:\D", 0, "b.exe")), Some(1), "rows moved");
         assert_eq!(st.rows[1].icon, 7);
-        st.hidden[2].push(row_named("c.exe", ICON_ASKED));
+        st.hidden = vec![vec![], vec![row_named("c.exe", ICON_ASKED)]];
         assert_eq!(place(st, &found(r"C:\D", 0, "c.exe")), None, "folded: nothing to repaint");
-        assert_eq!(st.hidden[2][0].icon, 7);
+        assert_eq!(st.hidden[1][0].icon, 7);
     }
 
     #[test]

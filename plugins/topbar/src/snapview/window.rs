@@ -1,4 +1,5 @@
 use super::*;
+use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 
 pub(super) struct Pmv2(DPI_AWARENESS_CONTEXT);
 
@@ -16,8 +17,9 @@ impl Drop for Pmv2 {
     }
 }
 
-/// The pointer, its monitor and that monitor's work area, in physical pixels.
-unsafe fn here() -> Option<(POINT, RECT, RECT)> {
+/// The pointer (as `inner_edge` gives it: after the rest, and before), its monitor and that monitor's work area, in physical
+/// pixels. None while the window is resized: a border pulled to the screen's edge must stay there, not snap the window.
+unsafe fn here(w: HWND) -> Option<([POINT; 2], RECT, RECT)> {
     let _pm = Pmv2::enter();
     let mut pt: POINT = zeroed();
     if GetCursorPos(&mut pt) == 0 {
@@ -25,29 +27,57 @@ unsafe fn here() -> Option<(POINT, RECT, RECT)> {
     }
     let mut mi: MONITORINFO = zeroed();
     mi.cbSize = size_of::<MONITORINFO>() as u32;
-    (GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mut mi) != 0).then_some((pt, mi.rcMonitor, mi.rcWork))
-}
-
-/// Where a drop of window `w` with the pointer where it is now would put it, in physical pixels (None: no snap).
-pub(crate) unsafe fn edge_target(w: HWND) -> Option<(Edge, RECT)> {
-    if crate::opt(crate::Opt::NoDragSnap) != 0 {
+    let mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    if GetMonitorInfoW(mon, &mut mi) == 0 {
         return None;
     }
-    let (pt, m, a) = here()?;
-    decide(pt, m, a, GetWindowLongW(w, GWL_STYLE) as u32 & WS_THICKFRAME != 0, IsZoomed(w) != 0)
+    let (mut dpi, mut dy) = (96, 0);
+    GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi, &mut dy);
+    let mut now: RECT = zeroed();
+    if GetWindowRect(w, &mut now) == 0 || resized(FROM.get(), t(now)) {
+        return None;
+    }
+    let to = |rested| inner_edge(pt, mi.rcMonitor, INNER_BAND * dpi as i32 / 96, rested, |q| !MonitorFromPoint(q, MONITOR_DEFAULTTONULL).is_null());
+    Some(([to(true), to(false)], mi.rcMonitor, mi.rcWork))
+}
+
+/// Where window `w` goes with the pointer where it is now, in physical pixels (None: no snap): once the pointer has rested
+/// there, and before.
+unsafe fn targets(w: HWND) -> [Option<(Edge, RECT)>; 2] {
+    if crate::opt(crate::Opt::NoDragSnap) != 0 {
+        return [None; 2];
+    }
+    let Some((pts, m, a)) = here(w) else { return [None; 2] };
+    pts.map(|pt| decide(pt, m, a, GetWindowLongW(w, GWL_STYLE) as u32 & WS_THICKFRAME != 0, IsZoomed(w) != 0))
+}
+
+/// Where a drop of window `w` now would put it, in physical pixels (None: no snap).
+pub(crate) unsafe fn edge_target(w: HWND) -> Option<(Edge, RECT)> {
+    let [rested, plain] = targets(w);
+    drop_target(&DWELL.get(), rested, plain, GetTickCount64())
 }
 
 /// Puts window `w`'s rectangle on `r` (physical pixels), as the drop always has (the full rectangle, not the frame).
 pub(crate) unsafe fn put(w: HWND, r: RECT) {
     let _pm = Pmv2::enter();
-    SetWindowPos(w, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    let place = || SetWindowPos(w, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    let dpi = GetDpiForWindow(w);
+    place();
+    // a window that comes onto a monitor with another scale resizes itself: let it, then place it again
+    SendMessageTimeoutW(w, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 200, null_mut());
+    if GetDpiForWindow(w) != dpi {
+        place();
+    }
 }
 
 thread_local! {
     pub(super) static PREVIEW: Cell<HWND> = const { Cell::new(null_mut()) };
     /// the dragged window and when its drag started (GetTickCount64)
     pub(super) static DRAG: Cell<Option<(isize, u64)>> = const { Cell::new(None) };
+    /// `start` resets it, not `stop`: the drop still asks it after the watch has ended
     static DWELL: Cell<Dwell> = const { Cell::new(Dwell { on: None }) };
+    /// the dragged window's rectangle when its drag started (physical pixels)
+    static FROM: Cell<Rt> = const { Cell::new((0, 0, 0, 0)) };
     /// what the preview shows now: the window it sits under and the rectangle
     static SHOWN: Cell<Option<(isize, Rt)>> = const { Cell::new(None) };
 }
@@ -95,18 +125,32 @@ pub(crate) unsafe fn start(w: HWND) {
     hide(p);
     DRAG.set(Some((w as isize, GetTickCount64())));
     DWELL.set(Dwell::default());
+    {
+        let _pm = Pmv2::enter();
+        let mut r: RECT = zeroed();
+        GetWindowRect(w, &mut r);
+        FROM.set(t(r));
+    }
     SetTimer(p, TIMER, TICK_MS, None);
 }
 
-/// The drag ended (or must be given up): the preview goes away and the watch stops.
-pub(crate) unsafe fn stop() {
+/// The dragged window's rectangle when its drag started.
+pub(crate) fn from() -> [i32; 4] {
+    FROM.get().into()
+}
+
+unsafe fn clear_preview() {
     DRAG.set(None);
-    DWELL.set(Dwell::default());
     let p = PREVIEW.get();
     if !p.is_null() {
         KillTimer(p, TIMER);
         hide(p);
     }
+}
+
+/// The drag ended (or must be given up): the preview goes away and the watch stops.
+pub(crate) unsafe fn stop() {
+    end_drag(|| clear_preview(), || crate::drag_watch(false));
 }
 
 pub(super) unsafe fn hide(p: HWND) {
@@ -129,10 +173,18 @@ unsafe fn on_tick() {
     let w = w as HWND;
     let now = GetTickCount64();
     let exists = IsWindow(w) != 0;
-    if !alive(now.saturating_sub(t0), exists, exists && moving(w), exists && IsHungAppWindow(w) != 0) {
-        return stop();
+    if !check_drag(
+        Some(t0),
+        now,
+        exists,
+        exists && moving(w),
+        exists && IsHungAppWindow(w) != 0,
+        || clear_preview(),
+        || crate::drag_watch(false),
+    ) {
+        return;
     }
-    let target = if IsWindowVisible(w) != 0 { edge_target(w) } else { None };
+    let target = if IsWindowVisible(w) != 0 { targets(w)[0] } else { None };
     let mut d = DWELL.get();
     let r = tick(&mut d, target, now);
     DWELL.set(d);

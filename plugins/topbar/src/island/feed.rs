@@ -39,18 +39,13 @@ pub(crate) unsafe fn update() {
         s.dirty = true;
         s.hwnd
     });
+    screens::sync(h);
     SetTimer(h, TIMER, FRAME_MS, None); // step() fades it in or out and slows the timer when it rests
 }
 
 /// Reads the media session on a worker thread (WinRT calls wait); one at a time.
 pub(super) fn poll_media() {
-    if POLLING.swap(true, Relaxed) {
-        return;
-    }
-    std::thread::spawn(|| {
-        crate::quick::read_media();
-        POLLING.store(false, Relaxed);
-    });
+    crate::shared::spawn_one(&POLLING, crate::quick::read_media);
 }
 
 /// Windows' media events: a new track, play / pause, or another player taking over are read and shown at once
@@ -60,7 +55,7 @@ pub(super) fn watch_media() {
     if WATCHING.swap(true, Relaxed) {
         return;
     }
-    std::thread::spawn(|| {
+    let started = crate::shared::spawn(|| {
         use windows::Foundation::TypedEventHandler;
         use windows::Media::Control::{GlobalSystemMediaTransportControlsSession as Session, GlobalSystemMediaTransportControlsSessionManager as Manager};
         unsafe {
@@ -110,6 +105,9 @@ pub(super) fn watch_media() {
             let _ = &mgr;
         }
     });
+    if !started {
+        WATCHING.store(false, Relaxed);
+    }
 }
 
 /// A maximized window is under the island (on this screen, in front). Our own menus and the bar do not count:
@@ -132,7 +130,7 @@ pub(super) unsafe fn covered() -> bool {
 
 /// A change shown on the bar thread when alerts are enabled.
 pub(super) fn announce(glyph: &'static str, text: &str, ms: u64) {
-    if !hud_on() {
+    if !alerting() {
         return;
     }
     let h = ST.with_borrow_mut(|s| {

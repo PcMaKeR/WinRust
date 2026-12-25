@@ -1,10 +1,9 @@
 //! Main horizontal bar paint routine.
 
 use super::*;
-use super::icons::{battery_level, mark_color};
-use super::surface::bg_layer;
+use super::icons::{battery_level, battery_moves};
+use super::surface::{bg_layer, frame_buffer};
 use super::vertical::paint_vert;
-use super::surface::frame_buffer;
 
 pub(crate) unsafe fn paint(hwnd: HWND) {
     let _t = liquid::Span::new("bar-frame");
@@ -13,18 +12,16 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     let mut cr: RECT = zeroed();
     GetClientRect(hwnd, &mut cr);
     let h = cr.bottom;
-    if cr.right <= 0 || h <= 0 {
-        EndPaint(hwnd, &ps);
-        return;
-    }
-    BUSY.set(false);
+    if cr.right <= 0 || h <= 0 { EndPaint(hwnd, &ps); return; }
     let alpha = bar_alpha();
-    let dib = style().glass() || alpha < 255;
+    let per_pixel = alpha < 255;
+    let dib = style().glass() || per_pixel || crate::dim::enabled();
+    let previous = FRAME.get().bmp;
     let (dc, bits) = FRAME.with(|slot| frame_buffer(slot, wdc, cr.right, h, dib));
-    if dc.is_null() {
-        EndPaint(hwnd, &ps);
-        return;
-    }
+    if dc.is_null() { EndPaint(hwnd, &ps); return; }
+    // Keep the other pixels and the animation timers from the last full frame.
+    if previous == FRAME.get().bmp && !vert() && super::strip::repaint(hwnd, wdc, dc, bits, cr, ps.rcPaint, alpha) { EndPaint(hwnd, &ps); return; }
+    BUSY.set(false);
     if style().glass() && !bits.is_null() {
         std::slice::from_raw_parts_mut(bits, (cr.right * h) as usize).fill(0);
     }
@@ -39,7 +36,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     } else {
         // the background (gradient, facets, hairlines) is the same every frame: drawn once per size / style, then copied
         BitBlt(dc, 0, 0, cr.right, h, bg_layer(wdc, cr), 0, 0, SRCCOPY);
-        background(bits, cr.right, h)
+        if per_pixel { background(bits, cr.right, h) } else { Vec::new() }
     };
     let _pm = winrust_common::dwrite::premultiplied_scope(!style().glass() && alpha < 255);
     SetBkMode(dc, TRANSPARENT as i32);
@@ -72,6 +69,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     let hot = if dragging.is_some() { -1 } else { HOT.get() };
     let active_bg = mix(pal().active, pal().accent, 0.12); // the focused app's button: a hint of the accent, not plain grey
     let rad = bar_btn_rad();
+    let win98 = style() == i18n::style::Style::Win98;
     let mark_gap = bar_mark_gap();
 
     paint_lead(dc, &l, hot, f_glyph, cell);
@@ -85,7 +83,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             row_settled(&btns[..n], pins, slides, |i| l.btn_pos(i))
         }));
         let keys: Vec<Option<DragButton>> = if settled { Vec::new() } else {
-            (0..n).map(|i| if i == 0 { None } else { key_for_button(&btns[i]) }).collect()
+            glide_frame(); (0..n).map(|i| if i == 0 { None } else { key_for_button(&btns[i]) }).collect()
         };
         let last = dragging.as_ref().and_then(|(d, _)| keys.iter().position(|k| k.as_ref() == Some(d)));
         for i in (0..n).filter(|&i| Some(i) != last).chain(last) {
@@ -105,8 +103,10 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             if th > 0.01 || ta > 0.01 || tp > 0.0 {
                 let base = if labeled { mix(pal().bg, pal().text, 0.05) } else { pal().bg };
                 fill(dc, r, mix(mix(mix(base, pal().hover, th), active_bg, ta), pal().accent, 0.5 * tp), rad);
-            } else if labeled {
-                fill(dc, r, mix(pal().bg, pal().text, 0.05), rad);
+            } else if labeled || win98 || (win7() && !b.wins.is_empty()) {
+                // 98 buttons are always raised; 7 puts a glass tile under every running app
+                let base = if win98 { pal().bg } else { mix(pal().bg, pal().text, 0.05) };
+                fill(dc, r, base, rad);
             }
             if att {
                 fill(dc, r, mix(pal().bg, pal().accent, 0.4), rad);
@@ -143,12 +143,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                     let pw = sc(6) + (sc(12) as f32 * ta) as i32; // the running-app pill stretches when its window is active
                     let py = bot - mark_gap;
                     let col = if act || att { pal().accent } else if min { mix(pal().dim, pal().bg, 0.45) } else { pal().dim };
-                    let pill = app_mark(dc, RECT { left: x + (bw - pw) / 2, top: py, right: x + (bw + pw) / 2, bottom: py + sc(3) }, bw, &b.wins, col, act || att, false);
-                    if pill && b.wins.len() > 1 {
-                        // a second, shorter pill: more than one window behind this button
-                        let col = mark_color(&b.wins).map_or(col, |c| if act || att { c } else { mix(pal().bg, c, 0.65) });
-                        fill(dc, RECT { left: x + (bw + pw) / 2 + sc(2), top: py, right: x + (bw + pw) / 2 + sc(5), bottom: py + sc(3) }, col, sc(3));
-                    }
+                    app_pill(dc, RECT { left: x + (bw - pw) / 2, top: py, right: x + (bw + pw) / 2, bottom: py + sc(3) }, bw, &b.wins, col, act || att);
                 }
             }
         }
@@ -163,6 +158,10 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
 
     // a hairline between the app buttons and the tray side
     fill(dc, RECT { left: l.apps.0 - sc(5), top: mid - sc(9), right: l.apps.0 - sc(5) + 1, bottom: mid + sc(9) }, pal().line, 0);
+
+    if win98 { // the notification area is one sunken field
+        fill(dc, RECT { left: l.apps.0 - sc(2), top, right: l.clock.1, bottom: bot }, mix(pal().bg, 0, 0.06), rad);
+    }
 
     // tray apps
     let has_chevron = tray::chevron_shown();
@@ -190,7 +189,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         }
     });
 
-    widgets::paint(dc, l.wid.0, top, bot);
+    draw_widgets(dc, &l, top, bot);
     argus::place_tray(l.sys.0, l.sys.1, top, bot); // the tray stand-in Argus measures its strip's place from
     // system group: language on its own, then one pill for wifi + volume + battery (like Windows 11: they open one panel)
     paint_power(dc, &l, hot, f_glyph, |s, len| RECT { left: s, top, right: s + len, bottom: bot });
@@ -198,25 +197,24 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     if lang_slot() > 0 {
         glow(dc, LANG, hot == LANG, cell(tb.left, sc(lang_slot())), pal().bg, pal().hover, sc(8));
     }
+    let (x, devs) = (tb.left + sc(lang_slot()), crate::devbat::list());
+    let has_grp = net_slot() > 0 || vol_slot() > 0 || BAT.get().0 >= 0 || !devs.is_empty();
     let grp = RECT { left: tb.left + sc(lang_slot() + 2), top, right: tb.right, bottom: bot };
     let (tg, pg) = (hv(SYS_GRP, matches!(hot, WIFI_I | VOL_I | BAT_I | DEV_I) || fly::is_open(fly::Kind::Quick)), press_t(WIFI_I).max(press_t(VOL_I)).max(press_t(BAT_I)));
-    if tg > 0.01 || pg > 0.0 {
-        fill(dc, grp, mix(mix(pal().bg, tray::hover::color(), tg), pal().accent, 0.5 * pg), sc(8));
-    }
-    let x = tb.left + sc(lang_slot());
+    if has_grp && (tg > 0.01 || pg > 0.0) { fill(dc, grp, mix(mix(pal().bg, tray::hover::color(), tg), pal().accent, 0.5 * pg), sc(8)); }
     SelectObject(dc, f_bold);
-    if lang_slot() > 0 {
-        paint_language(dc, cell(tb.left, sc(lang_slot())), pal().text);
-    }
-    net_icon(dc, x + sc(SYS_WIFI) / 2, mid, icon_sc(17), f_glyph);
+    if lang_slot() > 0 { paint_language(dc, cell(tb.left, sc(lang_slot())), pal().text); }
+    if net_slot() > 0 { net_icon(dc, x + sc(SYS_WIFI) / 2, mid, icon_sc(17), f_glyph); }
     SelectObject(dc, f_glyph);
-    let (vol, muted) = VOL.get();
-    let vg = if muted || vol == 0 { "\u{E74F}" } else if vol < 34 { "\u{E993}" } else if vol < 67 { "\u{E994}" } else { "\u{E995}" };
-    let xv = x + sc(SYS_WIFI);
-    text(dc, vg, cell(xv, sc(SYS_VOL)), if muted { BAD } else { pal().text }, DT_CENTER);
+    let xv = x + sc(net_slot());
+    if vol_slot() > 0 {
+        let (vol, muted) = VOL.get();
+        let vg = if muted || vol == 0 { "\u{E74F}" } else if vol < 34 { "\u{E993}" } else if vol < 67 { "\u{E994}" } else { "\u{E995}" };
+        text(dc, vg, cell(xv, sc(SYS_VOL)), if muted { BAD } else { pal().text }, DT_CENTER);
+    }
     let (pct, ac) = BAT.get();
     if pct >= 0 {
-        let x = xv + sc(SYS_VOL);
+        let x = xv + sc(vol_slot());
         let col = battery_color(pct, ac, SAVER.load(Relaxed), pal().text);
         let (bw, bh) = (icon_sc(SYS_BAT_W), icon_sc(11));
         let by = mid - bh / 2;
@@ -228,8 +226,8 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         text(dc, &format!("{pct}%"), cell(x + bw + sc(8), sc(SYS_BAT_PCT)), pal().text, DT_LEFT);
     }
     // the connected devices' batteries (mouse, headset, controller) after the PC's own
-    let mut xd = xv + sc(SYS_VOL) + if pct >= 0 { sc(SYS_BAT) } else { 0 };
-    for d in crate::devbat::list() {
+    let mut xd = xv + sc(vol_slot()) + if pct >= 0 { sc(SYS_BAT) } else { 0 };
+    for d in devs {
         SelectObject(dc, f_glyph);
         text(dc, d.glyph, cell(xd, sc(22)), pal().text, DT_CENTER);
         SelectObject(dc, f_txt);
@@ -238,17 +236,19 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     }
 
     // time (semibold) over the date (dimmed); the cell is as wide as the wider line, so both get the same air
-    let cb = cell(l.clock.0, l.clock.1 - l.clock.0);
-    glow(dc, CLOCK, hot == CLOCK || fly::is_open(fly::Kind::Cal) && !fly::month_only(), cb, pal().bg, pal().hover, sc(8));
-    let (tm, dt) = clock_texts();
-    SelectObject(dc, f_bold);
-    text(dc, &tm, RECT { left: cb.left, top: cb.top, right: cb.right, bottom: if dt.is_empty() { cb.bottom } else { mid + sc(1) } }, pal().text, DT_CENTER);
-    SelectObject(dc, f_small);
-    text(dc, &dt, RECT { left: cb.left, top: mid - sc(1), right: cb.right, bottom: cb.bottom }, mix(pal().dim, pal().text, 0.35), DT_CENTER);
+    if l.clock.1 > l.clock.0 {
+        let cb = cell(l.clock.0, l.clock.1 - l.clock.0);
+        glow(dc, CLOCK, hot == CLOCK || fly::is_open(fly::Kind::Cal) && !fly::month_only(), cb, pal().bg, pal().hover, sc(8));
+        let (tm, dt) = clock_texts();
+        SelectObject(dc, f_bold);
+        text(dc, &tm, RECT { left: cb.left, top: cb.top, right: cb.right, bottom: if dt.is_empty() { cb.bottom } else { mid + sc(1) } }, pal().text, DT_CENTER);
+        SelectObject(dc, f_small);
+        text(dc, &dt, RECT { left: cb.left, top: mid - sc(1), right: cb.right, bottom: cb.bottom }, mix(pal().dim, pal().text, 0.35), DT_CENTER);
+    }
     // Windows 7: the show-desktop strip at the bar's right end — layout() reserves sc(showdesk_w()) right of the
     // clock, and hit() sends a click there to SHOWDESK (#87's sliver, now wide enough to aim at)
     if win7() && !vert() {
-        let sd = RECT { left: l.clock.1, top, right: cr.right, bottom: bot };
+        let sd = RECT { left: l.showdesk_x, top, right: cr.right, bottom: bot };
         let t = hv(SHOWDESK, hot == SHOWDESK);
         let p = pal();
         if t > 0.01 {
@@ -262,17 +262,17 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     if style().glass() {
         liquid::present(hwnd, dc, bits, cr.right, h);
     } else {
-        present(hwnd, wdc, dc, bits, &bg, cr, alpha);
+        present(hwnd, wdc, dc, bits, &bg, cr, alpha, per_pixel, crate::dim::amount(hwnd));
     }
     SelectObject(dc, of);
     if BUSY.get() {
-        SetTimer(hwnd, 4, 16, None); // next animation frame
+        winrust_common::frames::next(hwnd, 4); // next animation frame
     } else {
         KillTimer(hwnd, 4);
     }
     // the charging bars move: a repaint per step, only while charging
     let (pct, ac) = BAT.get();
-    if ac && CHARGING.load(Relaxed) && (0..100).contains(&pct) {
+    if battery_moves(pct, ac) {
         SetTimer(hwnd, 9, CHARGE_STEP_MS as u32, None);
     } else {
         KillTimer(hwnd, 9);

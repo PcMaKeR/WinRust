@@ -98,6 +98,18 @@ pub(super) fn winx_items(hidden: &str, hibernate: bool) -> Vec<(&'static WinX, &
     WINX_TOOLS.iter().chain(WINX_POWER.iter()).zip(WINX_KEYS).filter(|(row, _)| shows(row.5)).enumerate().map(|(i, (row, key))| (row, key, i > 0 && i == tools)).collect()
 }
 
+/// rs-launcher's card modes: the WM_HOTKEY ids of its own hotkeys.
+pub(crate) const LAUNCHER_SEARCH: usize = 1;
+pub(crate) const LAUNCHER_RUN: usize = 2;
+pub(crate) const LAUNCHER_STORE: usize = 3;
+
+/// Opens rs-launcher's card (`launcher_hwnd`) in a mode. The card must take the keyboard, or the typing goes to the window
+/// below: its process may come to the front.
+pub(crate) unsafe fn show_launcher(h: HWND, mode: usize) {
+    crate::run::allow_fg(h);
+    PostMessageW(h, WM_HOTKEY, mode, 0);
+}
+
 /// Right-click menu of the Start button (Win+X): opens at screen x `cx`.
 pub(super) unsafe fn start_menu(cx: i32) {
     let (mut items, mut targets, mut letters) = (Vec::new(), Vec::new(), Vec::new());
@@ -105,8 +117,8 @@ pub(super) unsafe fn start_menu(cx: i32) {
     for (row, k, line) in winx_items(&winx_hidden(), winrust_common::power::can_hibernate()) {
         let to = row.5;
         let it = match to {
-            "!restart" if update => fly::MItem::new(t!("Обновить и перезагрузить", "Update and restart", tr: "Güncelleştir ve yeniden başlat", tw: "更新並重新啟動", zh: "更新并重启", es: "Actualizar y reiniciar", uk: "Оновити та перезавантажити")),
-            "!shutdown" if update => fly::MItem::new(t!("Обновить и выключить", "Update and shut down", tr: "Güncelleştir ve kapat", tw: "更新並關機", zh: "更新并关机", es: "Actualizar y apagar", uk: "Оновити та завершити роботу")),
+            "!restart" if update => fly::MItem::new(t!("Обновить и перезагрузить", "Update and restart", tw: "更新並重新啟動", zh: "更新并重启", es: "Actualizar y reiniciar", uk: "Оновити та перезавантажити", fr: "Mettre à jour et redémarrer", de: "Aktualisieren und neu starten", tr: "Güncelle ve yeniden başlat")),
+            "!shutdown" if update => fly::MItem::new(t!("Обновить и выключить", "Update and shut down", tw: "更新並關機", zh: "更新并关机", es: "Actualizar y apagar", uk: "Оновити та завершити роботу", fr: "Mettre à jour et arrêter", de: "Aktualisieren und herunterfahren", tr: "Güncelle ve kapat")),
             _ => fly::MItem::new(winx_label(row)),
         };
         items.push(if line { it.sep() } else { it });

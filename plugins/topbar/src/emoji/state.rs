@@ -74,6 +74,19 @@ pub(super) fn filter_localized(sym_mode: bool, cat: u8, query: &str, mru: &[&'st
     EMOJIS.iter().filter(|e| e.cat == cat).map(|e| e.ch).collect()
 }
 
+/// Where an arrow key puts the selection among `n` items, and the first row the grid must then show.
+pub(super) fn arrow(key: u16, sel: usize, scroll: usize, visible: usize, n: usize) -> (usize, usize) {
+    let sel = match key {
+        VK_LEFT => sel.saturating_sub(1),
+        VK_UP => sel.saturating_sub(COLS),
+        VK_DOWN => (sel + COLS).min(n - 1),
+        _ => (sel + 1).min(n - 1),
+    };
+    let row = sel / COLS;
+    // the nearest first row that has the selection's row on screen: the wheel may have left it on either side
+    (sel, scroll.clamp(row.saturating_sub(visible.saturating_sub(1)), row))
+}
+
 pub(super) fn utf16_inputs(s: &str) -> Vec<INPUT> {
     let mut out = Vec::new();
     for code in s.encode_utf16() {
@@ -97,7 +110,8 @@ pub(super) fn clamp_to_work(x: i32, y: i32, w: i32, h: i32, work: RECT) -> (i32,
     (x.clamp(min_x, max_x), y.clamp(min_y, max_y))
 }
 
-unsafe fn anchor_pos(target: HWND, w: i32, h: i32) -> (i32, i32) {
+/// The caret of `target` (else the pointer) and its monitor.
+unsafe fn anchor(target: HWND) -> (POINT, HMONITOR) {
     let mut pt = POINT { x: 0, y: 0 };
     let mut found = false;
     if !target.is_null() {
@@ -118,7 +132,10 @@ unsafe fn anchor_pos(target: HWND, w: i32, h: i32) -> (i32, i32) {
         GetCursorPos(&mut pt);
         pt.y += sc(14);
     }
-    let mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    (pt, MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST))
+}
+
+unsafe fn anchor_pos((pt, mon): (POINT, HMONITOR), w: i32, h: i32) -> (i32, i32) {
     let mut mi: MONITORINFO = zeroed();
     mi.cbSize = size_of::<MONITORINFO>() as u32;
     if GetMonitorInfoW(mon, &mut mi) != 0 {
@@ -247,7 +264,11 @@ pub unsafe fn show() {
     SEL_ALL.set(false);
     QUERY.with_borrow_mut(|q| q.clear());
 
-    let (w, h) = (sc(W_DP), sc(H_DP));
+    let anchor = anchor(target);
+    let (mut dpi, mut dy) = (96, 96);
+    windows_sys::Win32::UI::HiDpi::GetDpiForMonitor(anchor.1, 0, &mut dpi, &mut dy); // 0: MDT_EFFECTIVE_DPI
+    super::input::PICKER_SCALE.set(dpi as f32 / 96.0);
+    let (w, h) = super::input::at_scale(|| (sc(W_DP), sc(H_DP)));
     if hw.is_null() {
         hw = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
@@ -265,7 +286,7 @@ pub unsafe fn show() {
         DwmSetWindowAttribute(hw, 33, &corner as *const i32 as _, 4);
     }
 
-    let (x, y) = anchor_pos(target, w, h);
+    let (x, y) = anchor_pos(anchor, w, h);
     SetWindowPos(hw, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW);
     InvalidateRect(hw, null(), 0);
     force_fg(hw);

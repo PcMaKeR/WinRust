@@ -12,6 +12,7 @@ pub(super) unsafe fn run_panel_act(a: Act, rect: RECT, x: i32) {
         }
         Act::Note(id) => crate::notif::dismiss(id),
         Act::NoteOpen(id) => {
+            crate::notif::mark_seen(id);
             if READING.get() == Some(id) {
                 READING.set(None);
             } else if crate::notif::activate(id) {
@@ -27,11 +28,24 @@ pub(super) unsafe fn run_panel_act(a: Act, rect: RECT, x: i32) {
             let t = display_now();
             CAL.set((t.wYear as i32, t.wMonth as i32));
             SELDAY.set((0, 0, 0));
+            REM_PAST.set(false);
         }
         Act::CalDay(d) => {
             let (y, m) = CAL.get();
             SELDAY.set((y, m, d));
+            REM_PAST.set(false);
         }
+        Act::RemEvery => {
+            use crate::rem::Every;
+            REM_PAST.set(false);
+            REM_EVERY.set(match REM_EVERY.get() {
+                Every::Once => Every::Day,
+                Every::Day => Every::Week,
+                Every::Week => Every::Month(0), // the picked day's number, once it is added
+                Every::Month(_) => Every::Once,
+            });
+        }
+        Act::RemTime(choice) => quick_time::activate(choice),
         Act::RemAdd => {
             REM_PAST.set(false);
             rem_commit();
@@ -41,23 +55,11 @@ pub(super) unsafe fn run_panel_act(a: Act, rect: RECT, x: i32) {
                 crate::rem::remove(r);
             }
         }
-        Act::Net(i) => {
-            let n = NETS.with_borrow(|n| n.get(i).map(|n| (n.connected, n.profile.clone(), n.auth, n.secure, n.ssid.clone(), n.g)));
-            let Some((connected, profile, auth, secure, ssid, iface)) = n else { return };
-            if connected {
-                // the card is information; its Disconnect button is the action
-            } else if let Some(p) = profile {
-                wifi_connect(&p, &iface);
-                start_connecting(&ssid);
-            } else if !secure {
-                NETS.with_borrow(|l| wifi_join(&l[i], ""));
-            } else if matches!(auth, 4 | 7 | 9) {
-                PASS.set(Some((i, String::new())));
-            } else {
-                open(&wide("ms-settings:network-wifi"));
-                close();
-            }
-        }
+        Act::Net(i) => match NETS.with_borrow(|n| n.get(i).map(|n| (n.connected, n.ways.len()))) {
+            None | Some((true, _)) => {} // the card is information; its Disconnect button is the action
+            Some((_, 2..)) => open_ctx(i, x, rect.bottom), // several adapters see it: the menu asks which one joins (#1572)
+            _ => join_with(i, 0),
+        },
         Act::NetOff(i) => {
             // only the clicked network's adapter: a second adapter keeps its connection (#1335)
             if let Some(g) = NETS.with_borrow(|n| disconnect_target(n, i)) {
@@ -68,16 +70,22 @@ pub(super) unsafe fn run_panel_act(a: Act, rect: RECT, x: i32) {
             networks_changed();
         }
         Act::Ctx(j) => {
-            let Some((ssid, ..)) = CTX.take() else { return };
-            match ctx_items(&ssid).get(j as usize).map(|i| i.1) {
+            let Some((ssid, g, ..)) = CTX.take() else { return };
+            let row = NETS.with_borrow(|n| row_of(n, &ssid, &g));
+            match ctx_items(&ssid, &g).get(j as usize).map(|i| i.1) {
                 Some(0) => {
-                    if let Some(i) = NETS.with_borrow(|n| n.iter().position(|n| n.ssid == ssid)) {
+                    if let Some(i) = row {
                         run_act(Act::Net(i), rect, x);
                     }
                 }
                 Some(1) => {
-                    if let Some(i) = NETS.with_borrow(|n| n.iter().position(|n| n.ssid == ssid)) {
+                    if let Some(i) = row {
                         run_act(Act::NetOff(i), rect, x);
+                    }
+                }
+                Some(k @ CTX_WAY..) => {
+                    if let Some(i) = row {
+                        join_with(i, (k - CTX_WAY) as usize);
                     }
                 }
                 Some(2) => forget(&ssid),
@@ -155,7 +163,7 @@ pub(super) unsafe fn run_panel_act(a: Act, rect: RECT, x: i32) {
             OVER.set(None);
         }
         Act::Power(p) | Act::PowerGo(p) => {
-            if a == Act::Power(p) && matches!(p, 2 | 3) && CONFIRM.get() != p as i32 {
+            if a == Act::Power(p) && matches!(p, 2 | 3 | 5) && CONFIRM.get() != p as i32 {
                 CONFIRM.set(p as i32); // the macOS style: the first click only arms it
                 return;
             }
@@ -166,7 +174,7 @@ pub(super) unsafe fn run_panel_act(a: Act, rect: RECT, x: i32) {
                 }
                 1 => {
                     // on its own thread: the call returns only after wake-up
-                    std::thread::spawn(sleep_now);
+                    crate::shared::spawn(sleep_now);
                 }
                 // the macOS style with a Windows update waiting: the buttons say "Update and ...", and do that
                 2 if update_at_power() && crate::mac::power_with_update(true) => {}
@@ -178,6 +186,10 @@ pub(super) unsafe fn run_panel_act(a: Act, rect: RECT, x: i32) {
                 4 => {
                     let _ = Command::new("shutdown").arg("/h").creation_flags(NO_WINDOW).spawn();
                 }
+                5 => {
+                    let _ = winrust_common::power::Action::SignOut.run();
+                }
+                6 => crate::switch_user(),
                 _ => {
                     let args = winrust_common::power::Action::ShutDown.shutdown_args().unwrap_or(&["/s", "/t", "0"]);
                     let _ = Command::new("shutdown").args(args).creation_flags(NO_WINDOW).spawn();

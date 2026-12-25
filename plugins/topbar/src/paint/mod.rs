@@ -6,6 +6,8 @@ use super::*;
 mod bar;
 mod icons;
 mod logo;
+mod scope;
+mod strip;
 mod surface;
 mod vertical;
 #[cfg(test)]
@@ -20,10 +22,11 @@ thread_local! {
 
 pub(crate) use bar::paint;
 pub(crate) use icons::{
-    CHARGING, SAVER, app_mark, battery_color, fill, icon_of, mark_colors, set_mark_color,
+    CHARGING, SAVER, app_mark, app_pill, battery_color, fill, icon_of, mark_colors, set_mark_color,
     task_icon, text, tray_attention,
 };
 pub(crate) use logo::{navigation_px, start_logo};
+pub(crate) use strip::{draw_widgets, invalidate_widgets};
 pub(crate) use surface::{
     FrameBuf, aero_layer, back_buffer, background, bar_alpha, bar_btn_inset, bar_btn_rad,
     bar_compact_icon, bar_fonts, bar_label_pad, bar_mark_gap, frame_buffer, key_of, layer, present,

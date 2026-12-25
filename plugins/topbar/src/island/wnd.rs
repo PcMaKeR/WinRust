@@ -9,25 +9,35 @@ use super::*;
 pub(super) unsafe fn pointer_in(hwnd: HWND, open: bool) -> Option<(i32, i32)> {
     let mut p: POINT = zeroed();
     GetCursorPos(&mut p);
-    let edge = edge_y();
+    let offset = edge_y() - crate::barmon::top();
     let (shown, tall) = ST.with_borrow(|s| (s.shown, s.h >= 16.0));
-    let mut r: RECT = zeroed();
-    if shown {
-        GetWindowRect(hwnd, &mut r);
-    }
-    if shown && (open || tall) {
-        let m = if open { sc(8) } else { 0 };
-        return (p.x >= r.left - m && p.x < r.right + m && p.y >= edge && p.y < r.bottom + m).then(|| (p.x - r.left, p.y - r.top));
-    }
-    let cx = crate::barmon::left() + crate::barmon::width() / 2;
-    ((p.x - cx).abs() <= sc(28) && p.y >= edge && p.y < edge + sc(3).max(2)).then_some((-1, -1))
+    let mut result = None;
+    screens::each(hwnd, |surface, area| {
+        let edge = area[1] + offset;
+        if shown && (open || tall) {
+            let mut r: RECT = zeroed();
+            GetWindowRect(surface, &mut r);
+            let m = if open { sc(8) } else { 0 };
+            if p.x >= r.left - m && p.x < r.right + m && p.y >= edge && p.y < r.bottom + m {
+                result = Some((p.x - r.left, p.y - r.top));
+            }
+        } else {
+            let cx = area[0] + (area[2] - area[0]) / 2;
+            if (p.x - cx).abs() <= sc(28) && p.y >= edge && p.y < edge + sc(3).max(2) {
+                result = Some((-1, -1));
+            }
+        }
+    });
+    result
 }
 
 /// Clicks go through the island (on) or reach it (off).
 pub(super) unsafe fn set_through(h: HWND, on: bool) {
     if ST.with_borrow_mut(|s| std::mem::replace(&mut s.through, on)) != on {
-        let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
-        SetWindowLongW(h, GWL_EXSTYLE, (if on { ex | WS_EX_TRANSPARENT } else { ex & !WS_EX_TRANSPARENT }) as i32);
+        screens::each(h, |h, _| {
+            let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+            SetWindowLongW(h, GWL_EXSTYLE, (if on { ex | WS_EX_TRANSPARENT } else { ex & !WS_EX_TRANSPARENT }) as i32);
+        });
     }
 }
 
@@ -53,10 +63,14 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
     match msg {
         WM_TIMER if wp == TIMER => {
             let t = now();
-            let fs = fullscreen_app();
+            let screen = screen();
+            let fs = screen != Screen::Free;
             // The pointer is asked for, not waited for: the window takes no mouse messages while clicks go through it.
-            let was_open = ST.with_borrow(|s| s.hover || s.pinned);
-            let over = if on() && !fs { pointer_in(h, was_open) } else { None };
+            let (was_open, alert) = ST.with_borrow(|s| (s.hover || s.pinned, s.shown && s.hud.is_some()));
+            let hit = if (on() || alert) && !fs { pointer_in(h, was_open) } else { None };
+            // Pause only on the actual alert. The strip above it still opens the island.
+            let holding = alert && !was_open && hit.is_some_and(|(_, y)| y >= 0);
+            let over = if on() && !holding { hit } else { None };
             let hot = over.filter(|_| was_open).and_then(|(x, y)| button_at(x, y)).map(|(_, b)| b);
             // a pressed button is a drag (a window carried to the top edge) or a click meant for what is under the line
             // (a click on the open island never gets here as one: it is open already)
@@ -65,9 +79,14 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             GetCursorPos(&mut pt);
             let (changed, waiting, open) = ST.with_borrow_mut(|s| {
                 if fs {
-                    // a game or a video has the screen: shut, and not open again when it ends
-                    (s.hover, s.pinned, s.hud) = (false, false, None);
+                    // a game or a video has the screen: shut, and not open again when it ends. The answer to a
+                    // key stays up over a video; over a game that owns the screen nothing does
+                    (s.hover, s.pinned) = (false, false);
+                    if stays_away(screen, s.hud.as_ref().is_some_and(|h| h.key)) {
+                        s.hud = None;
+                    }
                 }
+                if let Some(hud) = &mut s.hud { hud.hold(t, holding); }
                 match over {
                     Some(_) => {
                         s.left = 0;
@@ -111,7 +130,7 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
                 ST.with_borrow_mut(|s| s.last_watch = t);
                 watch(t);
             }
-            let moving = step(fs) || changed;
+            let moving = step(screen) || changed;
             // full frame rate only while the shape moves; the equalizer alone gets 20 fps; at rest ten looks a second
             let (hover, alpha, burst) = ST.with_borrow(|s| (s.hover, s.alpha, t < s.burst));
             let shape_moves = ST.with_borrow(|s| s.vw.abs() > 1.0 || s.vh.abs() > 1.0 || (s.alpha > 0.0 && s.alpha < 1.0 && s.alpha != NUB_ALPHA));
@@ -143,7 +162,11 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             if !on() && !hud_on() && alpha == 0.0 && ST.with_borrow(|s| s.hud.is_none()) {
                 KillTimer(h, TIMER); // switched off: nothing runs until update() is called again
             } else {
-                SetTimer(h, TIMER, ms, None);
+                if ms == FRAME_MS {
+                    winrust_common::frames::next(h, TIMER);
+                } else {
+                    SetTimer(h, TIMER, ms, None);
+                }
             }
             0
         }
@@ -158,12 +181,12 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             0
         }
         WM_KEYS => {
-            if hud_on() {
+            if alerting() {
                 if wp != 0 {
                     // Lock keys switch after the hook has let the key through. A thread's own picture of the keys is
                     // taken when its queue is made, so a fresh thread reads the new state for certain.
                     let hw = h as isize;
-                    std::thread::spawn(move || {
+                    crate::shared::spawn(move || {
                         std::thread::sleep(std::time::Duration::from_millis(40));
                         PostMessageW(hw as HWND, WM_LOCK_STATE, wp, (GetKeyState(wp as i32) & 1) as isize);
                     });
@@ -177,17 +200,20 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         WM_LOCK_STATE => {
             if hud_on() {
                 let msg = match (wp as u16, lp != 0) {
-                    (VK_NUMLOCK, true) => t!("Num Lock включён", "Num Lock on", zh: "数字锁定已开", es: "Bloq Num activado", tr: "Num Lock açık", tw: "Num Lock 已開啟", uk: "Num Lock увімкнено"),
-                    (VK_NUMLOCK, false) => t!("Num Lock выключен", "Num Lock off", zh: "数字锁定已关", es: "Bloq Num desactivado", tr: "Num Lock kapalı", tw: "Num Lock 已關閉", uk: "Num Lock вимкнено"),
-                    (_, true) => t!("Caps Lock включён", "Caps Lock on", zh: "大写锁定已开启", es: "Bloq Mayús activado", tr: "Caps Lock açık", tw: "Caps Lock 已開啟", uk: "Caps Lock увімкнено"),
-                    (_, false) => t!("Caps Lock выключен", "Caps Lock off", zh: "大写锁定已关闭", es: "Bloq Mayús desactivado", tr: "Caps Lock kapalı", tw: "Caps Lock 已關閉", uk: "Caps Lock вимкнено"),
+                    (VK_SCROLL, true) => t!("Scroll Lock включён", "Scroll Lock on", zh: "滚动锁定已开", tw: "捲動鎖定已開啟", ja: "Scroll Lock オン", pt: "Scroll Lock ativado", cs: "Scroll Lock zapnutý", es: "Bloq Despl activado", de: "Rollen ein", fr: "Arrêt défil. activé", tr: "Scroll Lock açık", ko: "Scroll Lock 켜짐", uk: "Scroll Lock увімкнено"),
+                    (VK_SCROLL, false) => t!("Scroll Lock выключен", "Scroll Lock off", zh: "滚动锁定已关", tw: "捲動鎖定已關閉", ja: "Scroll Lock オフ", pt: "Scroll Lock desativado", cs: "Scroll Lock vypnutý", es: "Bloq Despl desactivado", de: "Rollen aus", fr: "Arrêt défil. désactivé", tr: "Scroll Lock kapalı", ko: "Scroll Lock 꺼짐", uk: "Scroll Lock вимкнено"),
+                    (VK_NUMLOCK, true) => t!("Num Lock включён", "Num Lock on", zh: "数字锁定已开", es: "Bloq Num activado", tw: "Num Lock 已開啟", uk: "Num Lock увімкнено", fr: "Verr. num. activé", de: "Num-Taste ein", tr: "Num Lock açık"),
+                    (VK_NUMLOCK, false) => t!("Num Lock выключен", "Num Lock off", zh: "数字锁定已关", es: "Bloq Num desactivado", tw: "Num Lock 已關閉", uk: "Num Lock вимкнено", fr: "Verr. num. désactivé", de: "Num-Taste aus", tr: "Num Lock kapalı"),
+                    (_, true) => t!("Caps Lock включён", "Caps Lock on", zh: "大写锁定已开启", es: "Bloq Mayús activado", tw: "Caps Lock 已開啟", uk: "Caps Lock увімкнено", fr: "Verr. maj. activé", de: "Feststelltaste ein", tr: "Caps Lock açık"),
+                    (_, false) => t!("Caps Lock выключен", "Caps Lock off", zh: "大写锁定已关闭", es: "Bloq Mayús desactivado", tw: "Caps Lock 已關閉", uk: "Caps Lock вимкнено", fr: "Verr. maj. désactivé", de: "Feststelltaste aus", tr: "Caps Lock kapalı"),
                 };
-                ST.with_borrow_mut(|s| s.flash(G_KEYS, msg.to_string(), -1, 1500));
+                ST.with_borrow_mut(|s| s.answer(G_KEYS, msg.to_string(), -1, 1500));
                 SetTimer(h, TIMER, FRAME_MS, None);
             }
             0
         }
         WM_LBUTTONDOWN => {
+            let host = HWND_ISL.load(Relaxed) as HWND;
             let (x, y) = ((lp & 0xFFFF) as i16 as i32, (lp >> 16 & 0xFFFF) as i16 as i32);
             match button_at(x, y) {
                 Some((_, Btn::Prev)) => crate::quick::media(0),
@@ -204,9 +230,10 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
                     ST.with_borrow_mut(|s| {
                         (s.hover, s.pinned, s.block, s.alpha, s.shown) = (false, false, true, 0.0, false);
                         s.hud = None;
+                        s.out_until = now() + 500; // the next step would show it again before the copy
                     });
-                    ShowWindow(h, SW_HIDE);
-                    SetTimer(h, SNIP_TIMER, 120, None);
+                    screens::hide(host);
+                    SetTimer(host, SNIP_TIMER, 120, None);
                 }
                 Some((_, Btn::Timer)) => ST.with_borrow_mut(|s| {
                     let t = now();
@@ -220,15 +247,16 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
                     });
                     let mut r: RECT = zeroed();
                     GetWindowRect(h, &mut r);
-                    crate::fly::toggle_month((r.left + r.right) / 2, top_y() + sc(month_gap()));
+                    crate::fly::toggle_month((r.left + r.right) / 2, r.top + sc(month_gap()));
                 }
                 None => ST.with_borrow_mut(|s| s.pinned = !s.pinned),
             }
             ST.with_borrow_mut(|s| (s.dirty, s.moved) = (true, now())); // a click is the pointer at work, like a move
-            SetTimer(h, TIMER, FRAME_MS, None);
+            SetTimer(host, TIMER, FRAME_MS, None);
             0
         }
         WM_RBUTTONUP => {
+            let host = HWND_ISL.load(Relaxed) as HWND;
             ST.with_borrow_mut(|s| {
                 if s.hot == Some(Btn::Timer) && s.timer_end != 0 {
                     s.timer_end = 0; // on the running timer: stop it
@@ -238,7 +266,7 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
                 }
                 s.dirty = true;
             });
-            SetTimer(h, TIMER, FRAME_MS, None);
+            SetTimer(host, TIMER, FRAME_MS, None);
             0
         }
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
@@ -258,6 +286,8 @@ pub(crate) unsafe fn wake() {
 /// Another app may have put itself in the top band: take the top again (no move, no size, no activation).
 pub(super) unsafe fn retop(h: HWND) {
     if ST.with_borrow(|s| s.shown) {
-        SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        screens::each(h, |h, _| {
+            SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        });
     }
 }

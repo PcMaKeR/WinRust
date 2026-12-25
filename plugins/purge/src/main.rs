@@ -7,9 +7,10 @@
 // users do not get them back) and the telemetry scheduled tasks. Never touched: the Store, Settings, the shell hosts,
 // runtimes and everything in PROTECTED. Reinstalling an app means Store or winget; deleted tasks do not come back.
 use std::{env, fs, io::Write, path::PathBuf, process::Command};
-use winrust_common::{launch::system_program, proc::powershell, t, tf};
+use winrust_common::{launch::system_program, proc::powershell, t, tf, tweaks::TELEMETRY_TASKS};
 
-/// Apps to remove: a package name starts with one of these (a name of 5+ letters without a dot also matches anywhere).
+/// Apps to remove: a package name starts with one of these, or, for a name without a dot, its last dot-separated part does
+/// ("5319275A.Facebook"). A publisher alone is not enough: "Facebook.Muse" is another app (#2568).
 const JUNK: &[&str] = &[
     "Clipchamp.Clipchamp", "Microsoft.BingNews", "Microsoft.BingWeather", "Microsoft.BingSearch", "Microsoft.Copilot",
     "Microsoft.Windows.Ai.Copilot.Provider", "Microsoft.549981C3F5F10", // Cortana
@@ -20,7 +21,7 @@ const JUNK: &[&str] = &[
     "Microsoft.ZuneVideo", "MicrosoftCorporationII.MicrosoftFamily", "MicrosoftCorporationII.QuickAssist", "MicrosoftTeams", "MSTeams",
     "Microsoft.OutlookForWindows", "Microsoft.Windows.DevHome", "MicrosoftWindows.Client.WebExperience", // Widgets
     "Microsoft.SkypeApp", "Microsoft.MixedReality.Portal", "Microsoft.Microsoft3DViewer", "Microsoft.Print3D", "Microsoft.Wallet",
-    "SpotifyAB.SpotifyMusic", "Disney.", "Netflix", "TikTok", "Facebook", "Instagram", "LinkedIn", "Twitter", "AmazonVideo", "king.com.", "Duolingo",
+    "SpotifyAB.SpotifyMusic", "Disney.", "Netflix", "TikTok", "Facebook", "Instagram", "LinkedIn", "Twitter", "AmazonVideo.", "king.com.", "Duolingo",
 ];
 
 /// Never removed, whatever JUNK says: removing these breaks Settings, Start, the Store, sign-in or other apps.
@@ -32,19 +33,6 @@ const PROTECTED: &[&str] = &[
     "Microsoft.WindowsCalculator", "Microsoft.Paint", "Microsoft.ScreenSketch", "Microsoft.Windows.Photos", "Microsoft.WindowsNotepad",
 ];
 
-/// Telemetry scheduled tasks (Tiny11 deletes the same ones).
-const TASKS: &[&str] = &[
-    r"\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser",
-    r"\Microsoft\Windows\Application Experience\ProgramDataUpdater",
-    r"\Microsoft\Windows\Application Experience\StartupAppTask",
-    r"\Microsoft\Windows\Customer Experience Improvement Program\Consolidator",
-    r"\Microsoft\Windows\Customer Experience Improvement Program\UsbCeip",
-    r"\Microsoft\Windows\Customer Experience Improvement Program\KernelCeipTask",
-    r"\Microsoft\Windows\Feedback\Siuf\DmClient",
-    r"\Microsoft\Windows\Feedback\Siuf\DmClientOnScenarioDownload",
-    r"\Microsoft\Windows\Windows Error Reporting\QueueReporting",
-];
-
 fn starts(name: &str, list: &[&str]) -> bool {
     let n = name.to_lowercase();
     list.iter().any(|p| n.starts_with(&p.to_lowercase()))
@@ -54,7 +42,11 @@ fn starts(name: &str, list: &[&str]) -> bool {
 fn is_junk(name: &str) -> bool {
     let keep = starts(name, PROTECTED) && !starts(name, &["Microsoft.Windows.Ai.Copilot.Provider", "Microsoft.Windows.DevHome", "MicrosoftWindows.Client.WebExperience"]);
     let n = name.to_lowercase();
-    !keep && JUNK.iter().any(|p| n.starts_with(&p.to_lowercase()) || (p.len() >= 5 && !p.contains('.') && n.contains(&p.to_lowercase())))
+    let app = n.rsplit('.').next().unwrap_or(&n);
+    !keep && JUNK.iter().any(|p| {
+        let p = p.to_lowercase();
+        if p.contains('.') { n.starts_with(&p) } else { app.starts_with(&p) }
+    })
 }
 
 enum Item {
@@ -129,7 +121,7 @@ fn plan(od: bool, edge: bool) {
         }
         Err(e) => println!("  {e}"),
     }
-    for t in TASKS.iter().filter(|t| task_exists(t)) {
+    for t in TELEMETRY_TASKS.iter().filter(|t| task_exists(t)) {
         println!("{}", tf!("  задача             {t}", "  task               {t}", ja: "  タスク             {t}", pt: "  tarefa             {t}", zh: "  任务               {t}", es: "  tarea              {t}", de: "  Aufgabe               {t}", fr: "  tâche              {t}", tr: "  görev                 {t}", tw: "  排程工作            {t}", uk: "  завдання           {t}"));
     }
     if od {
@@ -159,7 +151,7 @@ fn apply(od: bool, edge: bool) -> Result<(), String> {
             Item::Prov { pkg, name } => did(tf!("подготовлено {name}", "provisioned {name}", ja: "プロビジョニング {name}", pt: "provisionado {name}", zh: "预置应用 {name}", es: "en imagen {name}", de: "bereitgestellt {name}", fr: "application préinstallée {name}", tr: "ön yüklü {name}", tw: "預載應用程式 {name}", uk: "підготовлено {name}"), ps(&format!("Remove-AppxProvisionedPackage -Online -PackageName {} -ErrorAction Stop", powershell::quote(&pkg))).0),
         }
     }
-    for t in TASKS.iter().filter(|t| task_exists(t)) {
+    for t in TELEMETRY_TASKS.iter().filter(|t| task_exists(t)) {
         did(tf!("задача {t}", "task {t}", ja: "タスク {t}", pt: "tarefa {t}", zh: "任务 {t}", es: "tarea {t}", de: "Aufgabe {t}", fr: "tâche {t}", tr: "görev {t}", tw: "排程工作 {t}", uk: "завдання {t}"), run("schtasks.exe", &["/Delete", "/TN", t, "/F"]).0);
     }
     if od {
@@ -185,7 +177,7 @@ fn apply(od: bool, edge: bool) -> Result<(), String> {
 
 fn main() {
     winrust_common::utf8_console();
-    let a: Vec<String> = env::args().skip(1).collect();
+    let a: Vec<String> = winrust_common::launch::args().skip(1).collect();
     let has = |f: &str| a.iter().any(|x| x == f);
     let r = if has("--ask") {
         plan(has("--onedrive"), has("--edge"));
@@ -231,10 +223,10 @@ mod tests {
 
     #[test]
     fn junk_goes_and_the_system_stays() {
-        for n in ["Microsoft.BingNews", "Clipchamp.Clipchamp", "Microsoft.ZuneMusic", "MicrosoftTeams", "king.com.CandyCrushSaga", "Microsoft.Windows.DevHome", "MicrosoftWindows.Client.WebExperience", "5319275A.Facebook"] {
+        for n in ["Microsoft.BingNews", "Clipchamp.Clipchamp", "Microsoft.ZuneMusic", "MicrosoftTeams", "king.com.CandyCrushSaga", "Microsoft.Windows.DevHome", "MicrosoftWindows.Client.WebExperience", "5319275A.Facebook", "Facebook.Facebook", "Facebook.InstagramBeta", "4DF9E0F8.Netflix", "BytedancePte.Ltd.TikTok", "7EE7776C.LinkedInforWindows", "AmazonVideo.PrimeVideo"] {
             assert!(is_junk(n), "{n}");
         }
-        for n in ["Microsoft.WindowsStore", "windows.immersivecontrolpanel", "Microsoft.Windows.ShellExperienceHost", "Microsoft.Windows.StartMenuExperienceHost", "Microsoft.WindowsCalculator", "Microsoft.XboxIdentityProvider", "MicrosoftWindows.Client.CBS", "Microsoft.VCLibs.140.00", "Microsoft.Windows.Photos"] {
+        for n in ["Microsoft.WindowsStore", "windows.immersivecontrolpanel", "Microsoft.Windows.ShellExperienceHost", "Microsoft.Windows.StartMenuExperienceHost", "Microsoft.WindowsCalculator", "Microsoft.XboxIdentityProvider", "MicrosoftWindows.Client.CBS", "Microsoft.VCLibs.140.00", "Microsoft.Windows.Photos", "Facebook.Muse", "Contoso.NetflixRemote.Pro"] {
             assert!(!is_junk(n), "{n}");
         }
     }
