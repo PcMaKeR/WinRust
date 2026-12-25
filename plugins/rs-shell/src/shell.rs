@@ -16,7 +16,7 @@ pub(crate) fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() 
 pub(crate) fn dir() -> PathBuf { std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())).unwrap_or_default() }
 
 fn program_files() -> PathBuf {
-    PathBuf::from(std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into()))
+    winrust_common::launch::program_files_dir().into()
 }
 
 /// An exe next to us, else the one the topbar plugin installed (the rust-explorer plugin keeps only its own files in its folder).

@@ -1,8 +1,7 @@
 //! Standing in for Windows' programs (IFEO Debugger): which tool opens, and passing everything else to the real one.
 use crate::gui::*;
-use std::ptr::{null, null_mut};
+use std::{path::Path, ptr::{null, null_mut}};
 use windows_sys::Win32::{
-    Storage::FileSystem::SearchPathW,
     System::{Diagnostics::Debug::DebugActiveProcessStop, Diagnostics::Debug::DebugSetProcessKillOnExit, Environment::GetCommandLineW, Threading::*},
     UI::Shell::*,
 };
@@ -25,11 +24,12 @@ pub fn program(tool: &str) -> Option<String> {
     }
 }
 
-/// `program` with its folder: CreateProcess looks a bare name up in the current folder only.
+/// `program` with its folder, for a bare name System32 or (regedit) the Windows folder: CreateProcess would take it from the
+/// current folder, where a downloaded file can have that name.
 fn full_path(program: &str) -> String {
-    let mut path = [0u16; 1024];
-    let n = if program.contains(['\\', '/']) { 0 } else { unsafe { SearchPathW(null(), w(program).as_ptr(), w(".exe").as_ptr(), path.len() as u32, path.as_mut_ptr(), null_mut()) } };
-    if (1..path.len()).contains(&(n as usize)) { from_w(&path) } else { program.to_string() }
+    use winrust_common::launch::system_program;
+    let real = system_program(program); // as it is, with a folder of its own
+    if Path::new(&real).is_file() { real } else { Path::new(&system_program("explorer.exe")).with_file_name(program).to_string_lossy().into_owned() }
 }
 
 pub fn route(program: &str, args: &[String]) -> To {
@@ -157,6 +157,7 @@ mod tests {
         assert_eq!(program("events"), None);
         assert!(full_path("cmd.exe").to_lowercase().ends_with(r"\system32\cmd.exe"));
         assert_eq!(full_path(r"C:\x\cmd.exe"), r"C:\x\cmd.exe");
+        assert!(Path::new(&full_path("regedit.exe")).is_file());
     }
 
     #[test]
