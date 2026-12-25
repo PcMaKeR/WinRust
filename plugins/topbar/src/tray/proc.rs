@@ -4,8 +4,8 @@ use super::*;
 use super::msg::{TRAY_DATA, tray_msg};
 
 /// WM_COPYDATA (dwData 0) from SHAppBarMessage: dwMessage at 0x28, then the handle to shell32's shared copy of the caller's
-/// APPBARDATA and the caller's pid: 8-byte handle at 0x30 + pid at 0x38 on x64 (0x40 bytes), WoW64 0x38 bytes with the
-/// handle at 0x2C and the pid at 0x30.
+/// APPBARDATA and the pid it was made for (Windows 11: ours): 8-byte handle at 0x30 + pid at 0x38 on x64 (0x40 bytes), WoW64
+/// 0x38 bytes with the handle at 0x2C and the pid at 0x30.
 pub(super) fn appbar_request(d: &[u8]) -> Option<(u32, usize, u32)> {
     if d.len() < 0x34 {
         return None;
@@ -42,6 +42,11 @@ pub(super) unsafe fn taskbar_strip() -> (u32, RECT) {
 pub(super) unsafe fn appbar_answer(d: &[u8]) -> LRESULT {
     let Some((msg, h, pid)) = appbar_request(d) else { return 0 };
     if msg != ABM_GETTASKBARPOS || h == 0 || pid == 0 {
+        return 0;
+    }
+    // A copy another program made for us is named by a global atom. SHLockShared takes any other value that comes with our own
+    // pid for an address in this process, and any program can send this: a wrong one crashes the bar.
+    if pid == std::process::id() && !(0xC000..=0xFFFF).contains(&h) {
         return 0;
     }
     let lib = LoadLibraryW(wide("shlwapi.dll").as_ptr());

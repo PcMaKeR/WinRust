@@ -59,6 +59,11 @@ pub(super) fn real_dir(dir: &std::path::Path) -> bool {
     })
 }
 
+/// `lnk`, a path from the user's registry, is a file right in the pin folder `pins`.
+pub(super) fn in_pin_folder(lnk: &std::path::Path, pins: &std::path::Path) -> bool {
+    lnk.parent().is_some_and(|dir| dir.to_string_lossy().to_lowercase() == pins.to_string_lossy().to_lowercase())
+}
+
 /// Windows keeps every taskbar pin, in order, as serialized shortcuts in `Taskband\FavoritesResolve` (also those with no
 /// .lnk in the TaskBar folder: Steam, Chrome app shortcuts, #93). Each one is written out as a .lnk of our own, named by
 /// target and arguments so the name stays the same between runs. Returns (key = target + args, file) in the taskbar's order.
@@ -77,20 +82,26 @@ unsafe fn taskband_links() -> Vec<((String, String), PathBuf)> {
     const HEAD: [u8; 20] = [0x4C, 0, 0, 0, 0x01, 0x14, 0x02, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46];
     let starts: Vec<usize> = (0..blob.len().saturating_sub(HEAD.len())).filter(|&i| blob[i..i + HEAD.len()] == HEAD).collect();
     let dir = appdata_file("topbar-taskband");
-    let _ = std::fs::create_dir_all(&dir);
-    // copies from an earlier run: a pin removed in Windows since must not linger
-    if !real_dir(&dir) {
+    let ready = as_user(|| {
+        let _ = std::fs::create_dir_all(&dir);
+        // copies from an earlier run: a pin removed in Windows since must not linger
+        if !real_dir(&dir) {
+            return false;
+        }
+        std::fs::read_dir(&dir).into_iter().flatten().flatten().filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk"))).for_each(|e| {
+            let _ = std::fs::remove_file(e.path());
+        });
+        true
+    });
+    if ready != Some(true) {
         return vec![];
     }
-    std::fs::read_dir(&dir).into_iter().flatten().flatten().filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk"))).for_each(|e| {
-        let _ = std::fs::remove_file(e.path());
-    });
     let tmp = dir.join("tmp.lnk");
     let gone: Vec<String> = std::fs::read_to_string(unpinned_file()).unwrap_or_default().lines().map(str::to_string).collect();
     let mut out = vec![];
     for (k, &a) in starts.iter().enumerate() {
         let b = starts.get(k + 1).copied().unwrap_or(blob.len());
-        if std::fs::write(&tmp, &blob[a..b]).is_err() {
+        if as_user(|| std::fs::write(&tmp, &blob[a..b]).is_ok()) != Some(true) {
             continue;
         }
         let key = pin_key(&wide(&tmp.to_string_lossy()));
@@ -102,10 +113,11 @@ unsafe fn taskband_links() -> Vec<((String, String), PathBuf)> {
         // The unpinned list holds the resolved key (unpin() reads it from that same file), so it is checked after resolving.
         if key.0.ends_with(".lnk") {
             let real = PathBuf::from(&key.0);
-            // Windows still lists this pin but its file is gone (deleted by hand or a cleaner): bring back our last copy
-            if !real.is_file() {
+            // Windows still lists this pin but its file is gone (deleted by hand or a cleaner): bring back our last copy, but
+            // only into the pin folder it came from: any program of the user can write another path into the list
+            if !real.is_file() && in_pin_folder(&real, &pin_dir()) && real_dir(&pin_dir()) {
                 if let Some(bk) = real.file_name().map(|n| appdata_file(r"topbar-taskband\backup").join(n)).filter(|b| b.is_file()) {
-                    let _ = std::fs::copy(bk, &real);
+                    let _ = as_user(|| std::fs::copy(bk, &real));
                 }
             }
             let rk = pin_key(&wide(&real.to_string_lossy()));
@@ -119,11 +131,11 @@ unsafe fn taskband_links() -> Vec<((String, String), PathBuf)> {
         let stem: String = base.chars().map(|c| if c.is_alphanumeric() || "._-".contains(c) { c } else { '_' }).take(40).collect();
         let h = key_line(&key).bytes().fold(5381u32, |h, c| h.wrapping_mul(33) ^ c as u32);
         let file = dir.join(format!("{stem}-{h:08x}.lnk"));
-        if std::fs::copy(&tmp, &file).is_ok() {
+        if as_user(|| std::fs::copy(&tmp, &file).is_ok()) == Some(true) {
             out.push((key, file));
         }
     }
-    let _ = std::fs::remove_file(tmp);
+    let _ = as_user(|| std::fs::remove_file(tmp));
     out
 }
 
@@ -138,12 +150,14 @@ pub(crate) unsafe fn load_pins() {
     files.sort();
     // keep a copy of every pin shortcut, for taskband_links() to restore from (copies of pins removed in Windows are harmless: only a pin Windows still lists is restored)
     let bk = appdata_file(r"topbar-taskband\backup");
-    let _ = std::fs::create_dir_all(&bk);
-    for f in &files {
-        if let Some(n) = f.file_name() {
-            let _ = std::fs::copy(f, bk.join(n));
+    as_user(|| {
+        let _ = std::fs::create_dir_all(&bk);
+        for f in &files {
+            if let Some(n) = f.file_name() {
+                let _ = std::fs::copy(f, bk.join(n));
+            }
         }
-    }
+    });
     files.sort_by_cached_key(|f| std::cmp::Reverse(lnk_uses(f))); // most used first (stable: ties stay alphabetical)
     // the Windows taskbar's own order (#90) and the pins that have no file in the folder (#93)
     let fav = taskband_links();
@@ -154,14 +168,14 @@ pub(crate) unsafe fn load_pins() {
     PINS.set(load_pin_files(files, replacement.as_deref(), suppressed));
     // topbar-taskband\pins.log: one line per pin, problems marked, so a blank icon or a dead pin shows up without looking at the bar
     let log: String = PINS.with_borrow(|p| p.iter().map(|x| format!("{}{} | {} {}\n", if x.icon.is_null() { "NO-ICON " } else { "" }, if !x.target.is_empty() && !std::path::Path::new(&x.target).exists() { "MISSING-TARGET" } else { "ok" }, x.target, x.args)).collect());
-    let _ = std::fs::write(appdata_file(r"topbar-taskband\pins.log"), log);
+    let _ = as_user(|| std::fs::write(appdata_file(r"topbar-taskband\pins.log"), log));
     // once: a File Explorer pin for a new install, unless the user's original pin already fills that slot
     let marker = appdata_file("topbar-explorer-pin.txt");
     if let Some(rx) = i18n::file_manager().filter(|_| !marker.exists()) {
         if !suppressed && !PINS.with_borrow(|pins| pins.iter().any(|p| p.file_manager)) {
             pin_exe(&rx.to_string_lossy(), "");
         }
-        let _ = std::fs::write(marker, "1");
+        let _ = as_user(|| std::fs::write(marker, "1"));
     }
 }
 

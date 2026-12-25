@@ -194,7 +194,8 @@ pub(crate) unsafe fn notice_btn(bar: HWND, b: NoticeBtn) {
             let Some(file) = notice_sel_path() else { return };
             // explorer.exe /select: the folder opens with the new picture highlighted; folder windows are hosted
             // by the user's own shell, so the bar's elevation does not spread to them
-            ShellExecuteW(null_mut(), wide("open").as_ptr(), wide("explorer.exe").as_ptr(), wide(&format!("/select,\"{}\"", file.to_string_lossy())).as_ptr(), null(), SW_SHOWNORMAL);
+            AllowSetForegroundWindow(u32::MAX); // ASFW_ANY
+            i18n::launch::executable_cmdline(std::path::Path::new(&i18n::launch::system_program("explorer.exe")), &format!("/select,\"{}\"", file.to_string_lossy()));
         }
         NoticeBtn::Copy => {
             if notice_video() {

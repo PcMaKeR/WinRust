@@ -71,14 +71,34 @@ pub(crate) unsafe fn step_desktops(by: isize) {
 
 /// The Windows "Run" box. `rundll32 shell32.dll,#61` cannot do it: ordinal 61 is RunFileDlg(hwnd, icon, dir, title,
 /// prompt, flags) and rundll32 passes other arguments. Its own thread: the box runs a modal loop until closed.
+/// What is typed there starts with the rights of the process that shows the box, so an elevated bar has `topbar --run` show it.
 fn run_dialog() {
-    std::thread::spawn(|| unsafe {
-        let sh = LoadLibraryW(wide("shell32.dll").as_ptr());
-        if let Some(f) = GetProcAddress(sh, 61 as *const u8) {
-            type RunFileDlg = unsafe extern "system" fn(HWND, HICON, *const u16, *const u16, *const u16, u32);
-            std::mem::transmute::<_, RunFileDlg>(f)(null_mut(), null_mut(), null(), null(), null(), 0);
+    let elevated = winrust_common::proc::elevated();
+    if elevated {
+        unsafe { AllowSetForegroundWindow(u32::MAX) }; // ASFW_ANY: that box must take the keyboard, see run_box
+    }
+    std::thread::spawn(move || unsafe {
+        if !elevated {
+            run_file_dlg();
+        } else if let Ok(exe) = std::env::current_exe() {
+            winrust_common::launch::executable_args(&exe, &["--run"]);
         }
     });
+}
+
+unsafe fn run_file_dlg() {
+    let sh = LoadLibraryW(wide("shell32.dll").as_ptr());
+    if let Some(f) = GetProcAddress(sh, 61 as *const u8) {
+        type RunFileDlg = unsafe extern "system" fn(HWND, HICON, *const u16, *const u16, *const u16, u32);
+        std::mem::transmute::<_, RunFileDlg>(f)(null_mut(), null_mut(), null(), null(), null(), 0);
+    }
+}
+
+/// `topbar --run`: the box in a process of its own, until it is closed. The keys pressed since Win+R may have cost it the
+/// right to come up in front, so a hidden window on this thread takes the foreground first; the box opens on that thread.
+pub(crate) unsafe fn run_here() {
+    force_fg(CreateWindowExW(0, wide("STATIC").as_ptr(), null(), WS_POPUP, 0, 0, 0, 0, null_mut(), null_mut(), null_mut(), null()));
+    run_file_dlg();
 }
 
 /// Win+R and the Start menu's "Run": rs-launcher's own Run mode when it runs (history, folder completion, the WinRust

@@ -86,6 +86,7 @@ unsafe fn app_menu_path_inner(hw: HWND, path: &str, app_idx: Option<usize>, x: i
             return;
         }
         3 => {
+            AllowSetForegroundWindow(u32::MAX); // ASFW_ANY: the folder window may come to the front
             winrust_common::reveal(path);
         }
         4 => {
@@ -143,14 +144,15 @@ pub(crate) unsafe fn output_menu(back: bool) {
 
 /// SndVol can leave an existing mixer minimized when launched again.
 pub(in crate::fly) unsafe fn open_mixer() {
-    let windows = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()));
-    let mixer = windows.join(r"System32\SndVol.exe");
+    let mixer = winrust_common::launch::system_program("SndVol");
     let existing = BTNS.with_borrow(|buttons| buttons.iter().flat_map(|b| &b.wins).copied().find(|&w| {
-        IsWindowVisible(w) != 0 && GetWindow(w, GW_OWNER).is_null() && exe_of(w).eq_ignore_ascii_case(&mixer.to_string_lossy())
+        IsWindowVisible(w) != 0 && GetWindow(w, GW_OWNER).is_null() && exe_of(w).eq_ignore_ascii_case(&mixer)
     }));
     if let Some(w) = existing {
-        bring(w);
-    } else if Command::new(mixer).creation_flags(NO_WINDOW).spawn().is_err() {
+        return bring(w);
+    }
+    AllowSetForegroundWindow(u32::MAX); // ASFW_ANY: its window may come to the front
+    if !winrust_common::launch::executable_args(std::path::Path::new(&mixer), &[]) {
         open(&wide("ms-settings:apps-volume"));
     }
 }

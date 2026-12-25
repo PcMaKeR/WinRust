@@ -3,7 +3,7 @@
 
 use super::*;
 
-unsafe fn init_dpi_awareness() {
+pub(crate) unsafe fn init_dpi_awareness() {
     use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
     if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) == 0 {
         SetProcessDPIAware();
@@ -38,11 +38,9 @@ pub(crate) unsafe fn apply_main_scale(s: f32) -> bool {
 
 pub(super) fn run() {
     unsafe {
-        // `topbar --activate <app id>`: the short-lived helper of an elevated bar (see activate_app); no bar, no hooks
-        let argv: Vec<String> = std::env::args().collect();
-        if let Some(id) = activate_request(&argv) {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            std::process::exit(if activate_here(id) { 0 } else { 1 }); // the exit code tells whether the app started
+        // `topbar --activate|--run|--admin`: the short-lived helper of an elevated bar; no bar, no hooks
+        if let Some(done) = helper(&std::env::args().collect::<Vec<_>>()) {
+            std::process::exit(if done { 0 } else { 1 }); // the exit code tells whether the app started
         }
         if std::env::args().any(|a| a == "--restore") {
             show_taskbar(saved_taskbar_state().unwrap_or(ABS_ALWAYSONTOP as usize));
@@ -86,7 +84,7 @@ pub(super) fn run() {
         // `topbar --preview quick|wifi|start|menu|lang|month|settings`: one flyout (or the settings window) on its own (no bar, no hooks),
         // to look at a style change (`month`: the calendar the island's date opens); the process is closed by hand
         // `topbar --end-app <window handle> [dry]`: what "End process" does for that window's app, without a bar (to
-        // check it on a window made for the test); with `dry` it only lists the processes in the trace file
+        // check it on a window made for the test); with `dry` it only lists the processes in the trace file (debug builds)
         if let Some(h) = std::env::args().skip_while(|a| a != "--end-app").nth(1).and_then(|h| h.parse::<isize>().ok()) {
             end_app(&[h as HWND], std::env::args().any(|a| a == "dry"));
             return;

@@ -3,7 +3,7 @@ use super::*;
 use super::start_pins_ui::visible_pin_count;
 use windows::{
     Win32::UI::{
-        Shell::{BHID_SFUIObject, CMINVOKECOMMANDINFO, CMF_NORMAL, GCS_VERBA, IContextMenu, IShellItem, SHCreateItemFromParsingName},
+        Shell::{BHID_SFUIObject, CMINVOKECOMMANDINFO, CMF_NORMAL, GCS_VERBA, IContextMenu, IShellItem, SEE_MASK_NOASYNC, SHCreateItemFromParsingName},
         WindowsAndMessaging::HMENU as Menu,
     },
     core::{PCSTR, PSTR},
@@ -12,7 +12,7 @@ use windows::{
 pub(crate) enum Launcher {
     File(Vec<u16>),
     Terminal(&'static str, String),
-    Packaged(IContextMenu, usize),
+    Packaged(IContextMenu, usize, String),
 }
 
 // A pin made from a running Terminal can have only the private WindowsTerminal.exe
@@ -63,12 +63,39 @@ impl Launcher {
                 })
             } else { None };
             DestroyMenu(popup);
-            command.map(|offset| Self::Packaged(menu, offset))
+            command.map(|offset| Self::Packaged(menu, offset, text.to_string()))
         }
     }
 
+    /// An elevated bar's own `runas` starts the app without a question, and any program of the user can change what a shortcut
+    /// in Start or a pin points at. So `topbar --admin` asks with the user's token: Windows then shows its prompt.
     pub(crate) fn launch(self) {
         close();
+        if !winrust_common::proc::elevated() {
+            return self.run();
+        }
+        let (app, args) = match &self {
+            Self::File(path) => (wstr_of(path), ""),
+            Self::Terminal(family, args) => (format!(r"shell:AppsFolder\{family}!App"), args.as_str()),
+            Self::Packaged(_, _, app) => (app.clone(), ""),
+        };
+        unsafe { AllowSetForegroundWindow(u32::MAX) }; // ASFW_ANY: the prompt has to come to the front
+        if let Ok(exe) = std::env::current_exe() {
+            winrust_common::launch::executable_args(&exe, &["--admin", &app, args]);
+        }
+    }
+
+    /// The other half of `launch`, in the helper. false = the app cannot be started as administrator.
+    pub(crate) fn ask(app: &str, args: &str) -> bool {
+        match Self::for_app(wide(app), app) {
+            Some(Self::Terminal(family, _)) => Self::Terminal(family, args.to_string()).run(),
+            Some(app) => app.run(),
+            None => return false,
+        }
+        true
+    }
+
+    fn run(self) {
         unsafe {
             match self {
                 Self::Terminal(family, args) => {
@@ -81,10 +108,11 @@ impl Launcher {
                 Self::File(path) => {
                     ShellExecuteW(null_mut(), windows::core::w!("runas").as_ptr(), path.as_ptr(), null(), null(), SW_SHOWNORMAL);
                 }
-                Self::Packaged(menu, offset) => {
+                Self::Packaged(menu, offset, _) => {
                     // Numeric command offsets belong to the same IContextMenu that supplied the verb.
                     let info = CMINVOKECOMMANDINFO {
                         cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32,
+                        fMask: SEE_MASK_NOASYNC, // the helper ends right after this
                         lpVerb: PCSTR(offset as *const u8),
                         nShow: SW_SHOWNORMAL,
                         ..Default::default()

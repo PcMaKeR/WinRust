@@ -248,7 +248,7 @@ pub fn context_menu(x: i32) {
             Some(B::SideBySide) => crate::arrange::arrange(B::SideBySide),
             Some(B::ShowDesktop) => winrust_common::desktop::toggle(),
             // with rtaskmgr-win32 installed this is our task manager; a full path because explorer.exe does not search PATH
-            Some(B::TaskMgr) => open(&wide(&format!(r"{}\System32\taskmgr.exe", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())))),
+            Some(B::TaskMgr) => open(&wide(&winrust_common::launch::system_program("taskmgr"))),
             Some(B::Lock) => crate::arrange::set_locked(!crate::arrange::locked()),
             Some(B::BarSettings) => crate::bar_settings(),
             Some(B::WinSettings) => open(&wide("ms-settings:")),

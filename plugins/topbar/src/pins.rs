@@ -2,13 +2,14 @@
 //! (split out of main.rs; shares its items through `super::*`).
 
 use super::*;
+use winrust_common::launch::as_user;
 
 
 mod load;
 pub(crate) use load::{key_line, load_pins};
 use load::{unpinned_file, real_dir};
 #[cfg(test)]
-use load::{arrange_pins, order_rank, unique_by_key};
+use load::{arrange_pins, in_pin_folder, order_rank, unique_by_key};
 #[cfg(test)]
 pub(crate) use load::load_pin_files;
 
@@ -52,7 +53,7 @@ pub(super) fn set_manager_unpinned(unpin: bool) -> bool {
     }
     let mut text: String = text.lines().filter(|l| *l != file_manager::UNPINNED).map(|l| format!("{l}\n")).collect();
     if unpin { text.push_str(file_manager::UNPINNED); text.push('\n'); }
-    std::fs::create_dir_all(appdata_file("topbar-taskband")).is_ok() && std::fs::write(file, text).is_ok()
+    as_user(|| std::fs::create_dir_all(appdata_file("topbar-taskband")).is_ok() && std::fs::write(file, text).is_ok()).unwrap_or(false)
 }
 
 pub(super) unsafe fn unpin(i: usize) {
@@ -70,12 +71,14 @@ pub(super) unsafe fn unpin(i: usize) {
         let mut t = std::fs::read_to_string(unpinned_file()).unwrap_or_default();
         t.push_str(&key_line(&key));
         t.push('\n');
-        let _ = std::fs::create_dir_all(appdata_file("topbar-taskband"));
-        let _ = std::fs::write(unpinned_file(), t);
+        as_user(|| {
+            let _ = std::fs::create_dir_all(appdata_file("topbar-taskband"));
+            let _ = std::fs::write(unpinned_file(), t);
+        });
     }
     let lnk = PathBuf::from(String::from_utf16_lossy(&p.lnk[..n]));
     if lnk.parent().is_some_and(real_dir) {
-        let _ = std::fs::remove_file(lnk);
+        let _ = as_user(|| std::fs::remove_file(lnk));
     }
     DestroyIcon(p.icon);
 }
@@ -90,6 +93,19 @@ pub(super) unsafe fn lnk_args(lnk: &[u16]) -> String {
         Some(wstr_of(&b))
     })()
     .unwrap_or_default()
+}
+
+/// Writes the shortcut `sl` to `file` with the user's rights: `IPersistFile::Save` would use the bar's own (see `as_user`).
+pub(crate) unsafe fn save_lnk(sl: &IShellLinkW, file: &std::path::Path) -> Option<()> {
+    use windows::Win32::{System::Com::{IPersistStream, STREAM_SEEK_CUR, STREAM_SEEK_SET}, UI::Shell::SHCreateMemStream};
+    let stream = SHCreateMemStream(None)?;
+    sl.cast::<IPersistStream>().ok()?.Save(&stream, true).ok()?;
+    let mut len = 0;
+    stream.Seek(0, STREAM_SEEK_CUR, Some(&mut len)).ok()?;
+    stream.Seek(0, STREAM_SEEK_SET, None).ok()?;
+    let mut data = vec![0u8; len as usize];
+    stream.Read(data.as_mut_ptr().cast(), data.len() as u32, None).ok().ok()?;
+    as_user(|| std::fs::write(file, data).ok()).flatten()
 }
 
 /// What a running process was started with, minus the exe (e.g. `--profile-directory="Profile 2"`).
@@ -132,11 +148,11 @@ pub(super) unsafe fn pin_exe(path: &str, args: &str) {
     }
     let stem = std::path::Path::new(if is_lnk { path } else { exe }).file_stem().unwrap_or_default().to_string_lossy().to_string();
     let name: String = stem.chars().enumerate().map(|(i, c)| if i == 0 { c.to_ascii_uppercase() } else { c }).collect();
-    let _ = std::fs::create_dir_all(pin_dir());
+    let _ = as_user(|| std::fs::create_dir_all(pin_dir()));
     // a free name: two pins of one exe with different arguments (two browser profiles) must not overwrite each other
     let Some(file) = (1..).map(|n| pin_dir().join(if n == 1 { format!("{name}.lnk") } else { format!("{name} ({n}).lnk") })).find(|p| !p.exists()) else { return };
     let lnk = wide(&file.to_string_lossy());
-    let ok = if is_lnk && std::fs::copy(path, &file).is_ok() {
+    let ok = if is_lnk && as_user(|| std::fs::copy(path, &file).is_ok()).unwrap_or(false) {
         Some(())
     } else {
         (|| -> Option<()> {
@@ -145,14 +161,14 @@ pub(super) unsafe fn pin_exe(path: &str, args: &str) {
             if !args.is_empty() {
                 sl.SetArguments(PCWSTR(wide(&args).as_ptr())).ok()?;
             }
-            sl.cast::<IPersistFile>().ok()?.Save(PCWSTR(lnk.as_ptr()), true).ok()
+            save_lnk(&sl, &file)
         })()
     };
     if ok.is_some() {
         // pinned again: no longer on the unpinned list
         let line = key_line(&(exe.to_string(), args.to_lowercase()));
         if let Ok(t) = std::fs::read_to_string(unpinned_file()) {
-            let _ = std::fs::write(unpinned_file(), t.lines().filter(|l| *l != line).map(|l| format!("{l}\n")).collect::<String>());
+            let _ = as_user(|| std::fs::write(unpinned_file(), t.lines().filter(|l| *l != line).map(|l| format!("{l}\n")).collect::<String>()));
         }
         let icon = lnk_icon(&lnk, exe);
         PINS.with_borrow_mut(|p| p.push(Pin { lnk, target: exe.to_string(), args, aumid: String::new(), icon, file_manager: manager.is_some() }));
@@ -234,8 +250,34 @@ pub(super) unsafe fn drop_files(hwnd: HWND, h: i32, files: Vec<String>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{arrange_pins, order_rank, unique_by_key};
-    use std::path::PathBuf;
+    use super::*;
+
+    #[test]
+    fn a_lost_pin_comes_back_only_into_the_pin_folder() {
+        let pins = PathBuf::from(r"C:\Users\Özge\AppData\Roaming\User Pinned\TaskBar");
+        let inside = |lnk: &str| in_pin_folder(&PathBuf::from(lnk), &pins);
+        assert!(inside(r"c:\users\özge\appdata\roaming\user pinned\taskbar\discord.lnk")); // the list's paths are lower-case
+        assert!(!inside(r"c:\programdata\microsoft\windows\start menu\programs\startup\discord.lnk"));
+        assert!(!inside(r"c:\users\özge\appdata\roaming\user pinned\taskbar\..\..\discord.lnk"));
+        assert!(!inside(r"c:\users\özge\appdata\roaming\user pinned\taskbar\sub\discord.lnk"));
+        assert!(!inside("discord.lnk"));
+    }
+
+    #[test]
+    fn a_saved_shortcut_keeps_its_target_and_arguments() {
+        let file = std::env::temp_dir().join(format!("topbar-save-lnk-{}.lnk", std::process::id()));
+        let (exe, args) = (winrust_common::launch::system_program("explorer.exe"), r#"--profile-directory="Profile 1""#);
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let sl: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+            sl.SetPath(PCWSTR(wide(&exe).as_ptr())).unwrap();
+            sl.SetArguments(PCWSTR(wide(args).as_ptr())).unwrap();
+            save_lnk(&sl, &file).unwrap();
+            let lnk = wide(&file.to_string_lossy());
+            assert_eq!((lnk_target(&lnk), lnk_args(&lnk)), (exe.to_lowercase(), args.to_string()));
+        }
+        let _ = std::fs::remove_file(file);
+    }
 
     #[test]
     fn a_renamed_shortcut_keeps_its_place() {

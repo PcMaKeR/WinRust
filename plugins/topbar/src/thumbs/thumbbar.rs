@@ -60,7 +60,8 @@ pub(crate) unsafe fn receive(wp: HWND, lp: LPARAM, add: bool) {
     }
     let mut pid = 0u32;
     GetWindowThreadProcessId(wp, &mut pid);
-    let got = if pid == 0 { Vec::new() } else { read_shared(lp, pid) };
+    // with our own pid SHLockShared takes `lp` for an address in this process, and any program can name a window of ours
+    let got = if pid == 0 || pid == std::process::id() { Vec::new() } else { read_shared(lp, pid) };
     let key = wp as isize;
     TB.with_borrow_mut(|all| {
         if let Some(slot) = all.iter_mut().find(|(h, _)| *h == key) {

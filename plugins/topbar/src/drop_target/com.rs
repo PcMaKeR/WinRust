@@ -1,6 +1,6 @@
 use super::*;
 
-use super::dwell::{open_as, raise_drag_picture};
+use super::dwell::raise_drag_picture;
 pub(super) unsafe fn rest_bring(bar: HWND, h: i32) {
     if DRAG_HIT.replace(h) != h {
         if h >= 1 {
@@ -85,7 +85,6 @@ impl BarDropT {
         if files.is_empty() {
             return;
         }
-        let quoted: Vec<String> = files.iter().map(|f| format!(r#""{f}""#)).collect();
         match h {
             NONE => {} // empty space: nothing of a file's is to happen there
             0 => {
@@ -107,9 +106,8 @@ impl BarDropT {
                 if target.is_empty() {
                     return;
                 }
-                let joined = quoted.join(" ");
-                let params = if args.is_empty() { joined } else { format!("{args} {joined}") };
-                open_as(&wide(&target), &wide(&params));
+                windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(u32::MAX); // ASFW_ANY: the app may come to the front
+                winrust_common::launch::open_files_with(&target, &args, &files);
             }
         }
         press(if h == NONE { 0 } else { h });

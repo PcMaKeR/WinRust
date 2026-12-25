@@ -140,8 +140,7 @@ pub(super) unsafe fn edit_hide_file() {
     if !file.is_file() {
         let _ = std::fs::write(&file, "# Tray icons to hide, one per line: an exe name (steam.exe) or a GUID as 32 hex digits.\n# Restart the bar to apply.\n");
     }
-    let notepad = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\notepad.exe");
-    i18n::launch::executable_args(&notepad, &[&file.to_string_lossy()]);
+    i18n::launch::executable_args(std::path::Path::new(&i18n::launch::system_program("notepad")), &[&file.to_string_lossy()]);
 }
 
 /// Opens topbar-shot.txt in Notepad, in the user's own session (the bar runs elevated).
@@ -150,8 +149,7 @@ unsafe fn edit_shot_file() {
     if !file.is_file() {
         if let Some(text) = shot_text() { let _ = std::fs::write(&file, text); }
     }
-    let notepad = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\notepad.exe");
-    i18n::launch::executable_args(&notepad, &[&file.to_string_lossy()]);
+    i18n::launch::executable_args(std::path::Path::new(&i18n::launch::system_program("notepad")), &[&file.to_string_lossy()]);
 }
 
 unsafe fn pick_folder(owner: HWND) -> Option<String> {

@@ -28,12 +28,12 @@ pub(super) unsafe fn copy_image(file: &std::path::Path) -> bool {
     ok
 }
 
-/// Opens a saved screenshot in the user's session via `--edit` (falls back to direct `edit`).
+/// Opens a saved screenshot in the user's session via `--edit` (a bar without admin rights falls back to direct `edit`).
 pub(crate) unsafe fn open_editor(file: &std::path::Path) {
     // The bar runs with admin rights and the editors are store apps, which belong to the user's own session:
     // the bar starts itself again there (`--edit`), with the user's normal token, and that one opens the picture.
     let own = std::env::current_exe().map(|exe| i18n::launch::executable_args(&exe, &["--edit", &file.to_string_lossy()])).unwrap_or(false);
-    if !own {
+    if !own && !winrust_common::proc::elevated() {
         edit(file);
     }
 }

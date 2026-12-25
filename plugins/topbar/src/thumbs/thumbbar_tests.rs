@@ -49,6 +49,17 @@ fn a_block_claiming_more_buttons_than_it_holds_reads_only_what_is_there() {
 }
 
 #[test]
+fn a_window_of_our_own_is_not_asked_for_its_block() {
+    unsafe {
+        let own = CreateWindowExW(0, wide("STATIC").as_ptr(), null(), WS_POPUP, 0, 0, 0, 0, null_mut(), null_mut(), null_mut(), null());
+        assert!(!own.is_null());
+        receive(own, 0x1234, true); // would be read as an address in this process
+        assert!(buttons_of(own).is_empty());
+        DestroyWindow(own);
+    }
+}
+
+#[test]
 fn button_strip_sits_in_the_strip_area_below_the_preview() {
     let card = RECT { left: 10, top: 10, right: 10 + CARD_W, bottom: 10 + CARD_H + MEDIA_H };
     let pv = preview_area_with(&card, true);

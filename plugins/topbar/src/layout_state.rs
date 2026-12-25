@@ -142,11 +142,17 @@ pub(crate) const APPCOMMAND_MEDIA_PAUSE: u32 = 47;
 /// HSHELL_GETMINRECT: a window is minimizing / restoring and asks where its taskbar button is: the shrink animation
 /// flies there instead of to the bottom left corner of the screen.
 /// `info` comes from any sender (the message is let past UIPI), so it is never dereferenced: Read/WriteProcessMemory on
-/// ourselves fail instead of crashing, and nothing is written unless the struct holds a live window.
+/// ourselves fail instead of crashing, and nothing is written unless the struct holds a live window. Windows' own is built
+/// by DefWindowProc (WM_KLUDGEMINRECT) on this thread's stack; any other address is the sender's choice and not answered.
 pub(crate) unsafe fn min_rect(info: usize, bar: HWND) -> bool {
-    use windows_sys::Win32::System::Diagnostics::Debug::{ReadProcessMemory, WriteProcessMemory};
-    let me = windows_sys::Win32::System::Threading::GetCurrentProcess();
+    use windows_sys::Win32::System::{Diagnostics::Debug::{ReadProcessMemory, WriteProcessMemory}, Threading::{GetCurrentProcess, GetCurrentThreadStackLimits}};
+    let me = GetCurrentProcess();
     let mut got: ShellHookInfo = zeroed();
+    let (mut low, mut top) = (0, 0);
+    GetCurrentThreadStackLimits(&mut low, &mut top);
+    if !in_caller(info, &raw const got as usize, top) {
+        return false;
+    }
     if ReadProcessMemory(me, info as *const _, &mut got as *mut _ as *mut _, size_of::<ShellHookInfo>(), null_mut()) == 0 || IsWindow(got.hwnd) == 0 {
         return false;
     }
@@ -167,6 +173,29 @@ pub(crate) unsafe fn min_rect(info: usize, bar: HWND) -> bool {
     };
     let to = info.wrapping_add(std::mem::offset_of!(ShellHookInfo, rc));
     WriteProcessMemory(me, to as *const _, &rc as *const _ as *const _, size_of::<RECT>(), null_mut()) != 0
+}
+
+/// Whether the struct at `info` lies wholly in the frames that called the one with the local at `here`; the stack ends at `top`.
+fn in_caller(info: usize, here: usize, top: usize) -> bool {
+    info > here && info.checked_add(size_of::<ShellHookInfo>()).is_some_and(|end| end <= top)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_minimize_rectangle_is_only_written_into_the_frames_that_asked() {
+        let (here, top, size) = (0x5000, 0x9000, size_of::<ShellHookInfo>());
+        assert!(in_caller(0x5400, here, top));
+        assert!(in_caller(top - size, here, top));
+        for other in [0, 0x1000, here - 8, here, top - size + 1, top, 0x20_0000, usize::MAX - 8] {
+            assert!(!in_caller(other, here, top), "{other:#x}");
+        }
+        let mut heap = Box::new(ShellHookInfo { hwnd: unsafe { GetDesktopWindow() }, rc: unsafe { zeroed() } });
+        assert!(!unsafe { min_rect(&raw mut *heap as usize, null_mut()) }); // a live window, but not on the stack
+        assert_eq!((heap.rc.left, heap.rc.top, heap.rc.right, heap.rc.bottom), (0, 0, 0, 0));
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

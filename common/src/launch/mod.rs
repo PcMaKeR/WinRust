@@ -10,11 +10,14 @@
 //! the program gets the session's own token, borrowed from sihost.exe (or Explorer), so it can still ask UAC for more.
 //! `runas /trustlevel:0x20000` made a "basic user" token out of the caller's admin one instead, and UAC cannot raise that:
 //! an app opened from the bar that asked for admin rights got a copy without them, quietly (WinRust Disk relaunched
-//! itself that way forever). Other callers keep `runas /trustlevel`; ShellExecuteW is the last resort.
+//! itself that way forever). Other callers keep `runas /trustlevel`; ShellExecuteW is the last resort, and never an elevated
+//! caller's: whatever the user's registry names for the target would come up with the admin rights.
 
 mod paths;
+mod rights;
 
 pub use paths::{file_command_lines, is_program, program_data_dir, program_files_dir, system_program};
+pub use rights::as_user;
 
 use paths::{cpl_target, exe_target, ext_of, line_params, quoted_arg, script_line, shortcut_line};
 use std::{path::Path, process::Command};
@@ -28,7 +31,6 @@ const NO_WINDOW: u32 = 0x0800_0000;
 /// `control.exe appwiz.cpl` finds the applet in System32 and hosts it the way the Run box does; a bare `.cpl` file
 /// handed to ShellExecuteW has no "open" verb on Windows 11 (SE_ERR_NOASSOC, returns 31), so it is mapped to `control.exe`.
 pub fn program(target: &str) -> bool {
-    use std::os::windows::process::CommandExt;
     let target = target.trim().trim_matches('"');
     if target.is_empty() {
         return false;
@@ -37,25 +39,25 @@ pub fn program(target: &str) -> bool {
         // keep the applet path as the argument: `control.exe "C:\\Windows\\System32\\appwiz.cpl"` works for a full path too
         let cpl = cpl_target(target);
         let control = system_program("control.exe");
-        if elevated() && as_session_user(&format!("\"{control}\" \"{cpl}\"")) {
-            return true;
+        if elevated() {
+            let line = format!("\"{control}\" \"{cpl}\"");
+            return as_session_user(&line) || basic_user(&line);
         }
         if shell_execute_args(&control, &cpl) {
             return true;
         }
     }
     if matches!(ext_of(target).as_str(), "exe" | "com" | "scr") {
-        let exe = exe_target(target);
+        let line = quoted_arg(&exe_target(target));
         if elevated() {
-            return as_session_user(&format!("\"{exe}\""))
-                || Command::new(system_program("runas")).args(["/trustlevel:0x20000", &exe]).creation_flags(NO_WINDOW).spawn().is_ok();
+            return as_session_user(&line) || basic_user(&line);
         }
         // Task Manager asks an admin for elevation ("highestAvailable"): a limited token cannot start it, and runas
         // fails after it has started, so nothing happened without rtaskmgr-win32 (#1000)
         if Path::new(target).file_name().is_some_and(|n| n.eq_ignore_ascii_case("taskmgr.exe")) {
             return shell_execute(&system_program(target));
         }
-        if Command::new(system_program("runas")).args(["/trustlevel:0x20000", &exe]).creation_flags(NO_WINDOW).spawn().is_ok() {
+        if basic_user(&line) {
             return true;
         }
     }
@@ -63,22 +65,21 @@ pub fn program(target: &str) -> bool {
     if matches!(ext.as_str(), "bat" | "cmd" | "msc") && elevated() {
         // never with the caller's admin rights: no ShellExecute fallback here
         let line = script_line(&exe_target("cmd.exe"), &exe_target(target), ext == "msc");
-        return as_session_user(&line) || Command::new(system_program("runas")).args(["/trustlevel:0x20000", &line]).creation_flags(NO_WINDOW).spawn().is_ok();
+        return as_session_user(&line) || basic_user(&line);
     }
     shell_execute(target)
 }
 
 /// Starts an executable with arguments using the desktop user's normal token.
 pub fn executable_args(exe: &Path, args: &[&str]) -> bool {
-    use std::{os::windows::process::CommandExt, process::Stdio};
+    use std::process::Stdio;
     if elevated() {
         let mut cmdline = quoted_arg(&exe.to_string_lossy());
         for arg in args {
             cmdline.push(' ');
             cmdline.push_str(&quoted_arg(arg));
         }
-        return as_session_user(&cmdline)
-            || Command::new(system_program("runas")).args(["/trustlevel:0x20000", &cmdline]).creation_flags(NO_WINDOW).spawn().is_ok();
+        return as_session_user(&cmdline) || basic_user(&cmdline);
     }
     Command::new(exe).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok()
 }
@@ -105,10 +106,9 @@ pub fn open_files_with(exe: &str, args: &str, files: &[String]) -> bool {
 }
 
 fn start_line(line: &str, exe: &str, params: &str) -> bool {
-    use std::os::windows::process::CommandExt;
     if elevated() {
         // never the bar's own rights, and no ShellExecute fallback (it would start an app that wants admin silently elevated)
-        return as_session_user(line) || Command::new(system_program("runas")).args(["/trustlevel:0x20000", line]).creation_flags(NO_WINDOW).spawn().is_ok();
+        return as_session_user(line) || basic_user(line);
     }
     // an app that asks for admin rights cannot be created with CreateProcessW; the shell starts it (and asks UAC)
     create_process(line) || shell_execute_args(exe, params)
@@ -143,8 +143,7 @@ pub fn executable_cmdline(exe: &Path, args: &str) -> bool {
     }
     if elevated() {
         let cmdline = format!("{} {args}", quoted_arg(&exe.to_string_lossy()));
-        return as_session_user(&cmdline)
-            || Command::new(system_program("runas")).args(["/trustlevel:0x20000", &cmdline]).creation_flags(NO_WINDOW).spawn().is_ok();
+        return as_session_user(&cmdline) || basic_user(&cmdline);
     }
     Command::new(exe).raw_arg(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok()
 }
@@ -233,8 +232,19 @@ fn as_session_user(cmdline: &str) -> bool {
     }
 }
 
-/// The shell's own "open" association: the last resort, and the normal way for `.msc` / `.bat`.
+/// `runas` with a "basic user" token. It takes a whole command line, with the program quoted: unquoted, `C:\a b\x.exe` starts
+/// a `C:\a.exe` that somebody put there.
+fn basic_user(line: &str) -> bool {
+    use std::os::windows::process::CommandExt;
+    Command::new(system_program("runas")).args(["/trustlevel:0x20000", line]).creation_flags(NO_WINDOW).spawn().is_ok()
+}
+
+/// The shell's own "open" association: the last resort, and the normal way for `.msc` / `.bat`. From an elevated caller
+/// Explorer opens the target instead, with the user's token.
 fn shell_execute(target: &str) -> bool {
+    if elevated() {
+        return executable_args(Path::new(&system_program("explorer.exe")), &[target]);
+    }
     shell_execute_args(target, "")
 }
 

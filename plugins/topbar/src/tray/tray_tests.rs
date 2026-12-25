@@ -501,7 +501,9 @@ mod tray_cases {
             let lock: unsafe extern "system" fn(HANDLE, u32) -> *mut core::ffi::c_void = std::mem::transmute(lock);
             let unlock: unsafe extern "system" fn(*mut core::ffi::c_void) -> i32 = std::mem::transmute(unlock);
             let pid = std::process::id();
-            let h = alloc(core::ptr::null(), 0x28, pid); // enhanced APPBARDATA
+            // made for another process, as a program makes it for the bar's: only then it is shared memory with an atom's name
+            let mut other = Command::new("cmd.exe").args(["/c", "pause"]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
+            let h = alloc(core::ptr::null(), 0x28, other.id()); // enhanced APPBARDATA
             assert!(!h.is_null());
             let mut d = vec![0u8; 0x40];
             d[0x28..0x2C].copy_from_slice(&5u32.to_le_bytes());
@@ -520,7 +522,17 @@ mod tray_cases {
             assert_eq!(edge, want_edge);
             assert_eq!((left, top, right, bottom), (want.left, want.top, want.right, want.bottom));
             unlock(p);
-            free(h, pid);
+            free(h, other.id());
+            drop(other.stdin.take()); // ends the pause
+            other.wait().unwrap();
+            // an address in this process instead, even that of a real copy, is neither read nor written
+            let mine = alloc(core::ptr::null(), 0x28, pid);
+            for address in [mine as u64, 0x1234, 0x1_0000] {
+                d[0x30..0x38].copy_from_slice(&address.to_le_bytes());
+                assert_eq!(appbar_answer(&d), 0, "{address:#x}");
+            }
+            assert_eq!(lock(mine, pid).cast::<[u8; 0x28]>().read_unaligned(), [0; 0x28]);
+            free(mine, pid);
         }
     }
 

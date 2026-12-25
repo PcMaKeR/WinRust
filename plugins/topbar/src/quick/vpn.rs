@@ -4,8 +4,7 @@ pub(super) static VPN: AtomicI8 = AtomicI8::new(-2);
 pub(super) static VPN_BUSY: AtomicBool = AtomicBool::new(false);
 
 fn program_files(rel: &str) -> Option<std::path::PathBuf> {
-    let p = std::path::PathBuf::from(std::env::var_os("ProgramFiles")?).join(rel);
-    p.is_file().then_some(p)
+    Some(crate::program_file(rel)).filter(|p| p.is_file())
 }
 
 /// Mullvad's command line client, there whenever the app is installed.
@@ -81,7 +80,7 @@ pub fn quit_vpn() {
 }
 
 fn system32(exe: &str) -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32").join(exe)
+    winrust_common::launch::system_program(exe).into()
 }
 
 /// Runs a console program without a window and returns what it printed.
@@ -121,7 +120,7 @@ fn ras_entries() -> Vec<String> {
 }
 
 pub(super) fn rasdial() -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join(r"System32\rasdial.exe")
+    system32("rasdial.exe")
 }
 
 /// The names of Windows' VPN connections that are up. Asked of rasapi32, not read from `rasdial`'s text: that comes in

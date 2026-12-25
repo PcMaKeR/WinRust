@@ -120,7 +120,7 @@ pub fn touch_keyboard() {
     if unsafe { toggle_touch_keyboard() } {
         return;
     }
-    let tip = std::env::var_os("CommonProgramFiles").map(|p| std::path::PathBuf::from(p).join(r"microsoft shared\ink\TabTip.exe"));
+    let tip = Some(crate::program_file(r"Common Files\microsoft shared\ink\TabTip.exe"));
     let exe = tip.filter(|p| p.is_file()).unwrap_or_else(|| "osk.exe".into());
     let _ = std::process::Command::new(exe).spawn();
 }

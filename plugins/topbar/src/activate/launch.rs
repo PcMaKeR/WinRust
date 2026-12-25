@@ -4,7 +4,7 @@ pub(crate) unsafe fn close_window(w: HWND) {
     if PostMessageW(w, WM_CLOSE, 0, 0) == 0 {
         let mut pid = 0u32;
         GetWindowThreadProcessId(w, &mut pid);
-        ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide("taskkill.exe").as_ptr(), wide(&format!("/PID {pid}")).as_ptr(), null(), SW_HIDE);
+        ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide(&i18n::launch::system_program("taskkill")).as_ptr(), wide(&format!("/PID {pid}")).as_ptr(), null(), SW_HIDE);
     }
 }
 
@@ -82,14 +82,38 @@ pub(super) unsafe fn activate_app(aumid: &str) -> bool {
     activate_here(aumid)
 }
 
+/// What an elevated bar has a `topbar` with the desktop user's token do, because what is started there must not get the bar's
+/// admin rights: `--activate <app id>` starts a Store app, `--run` shows the Run box, `--admin <app> <arguments>` starts an app
+/// as administrator, after Windows has asked. Gives whether it was done; None = the arguments ask for something else.
+pub(crate) unsafe fn helper(args: &[String]) -> Option<bool> {
+    let com = || unsafe { _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    if let Some(id) = activate_request(args) {
+        com();
+        return Some(activate_here(id));
+    }
+    match args {
+        [_, flag] if flag == "--run" => {
+            crate::startup::init_dpi_awareness(); // before COM makes a window
+            com();
+            run_here();
+            Some(true)
+        }
+        [_, flag, app, args] if flag == "--admin" => {
+            com();
+            Some(fly::Launcher::ask(app, args))
+        }
+        _ => None,
+    }
+}
+
 /// `topbar --activate <app id>`: the app id after the flag, None without one.
-pub(crate) fn activate_request(args: &[String]) -> Option<&str> {
+pub(super) fn activate_request(args: &[String]) -> Option<&str> {
     let i = args.iter().position(|a| a == "--activate")?;
     args.get(i + 1).map(String::as_str).filter(|id| !id.trim().is_empty())
 }
 
 /// Starts a Store app with this process's own token.
-pub(crate) unsafe fn activate_here(aumid: &str) -> bool {
+unsafe fn activate_here(aumid: &str) -> bool {
     use windows::Win32::UI::Shell::{ACTIVATEOPTIONS, ApplicationActivationManager, IApplicationActivationManager};
     CoCreateInstance::<_, IApplicationActivationManager>(&ApplicationActivationManager, None, CLSCTX_ALL)
         .and_then(|m| m.ActivateApplication(PCWSTR(wide(aumid).as_ptr()), PCWSTR::null(), ACTIVATEOPTIONS(0)))
@@ -129,8 +153,7 @@ pub(crate) unsafe fn open(path: &[u16]) {
     // cannot start it, and only an Explorer with the user's token opens its shell address (#1244).
     if let Some(id) = aumid {
         if !packaged(&id) {
-            let explorer = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join("explorer.exe");
-            if winrust_common::launch::executable_args(&explorer, &[&p]) {
+            if winrust_common::launch::executable_args(std::path::Path::new(&i18n::launch::system_program("explorer.exe")), &[&p]) {
                 return;
             }
         } else if activate_app(&id) {
@@ -147,8 +170,8 @@ pub(crate) unsafe fn open(path: &[u16]) {
     // desktop user's normal token. ShellExecuteW from here would inherit this bar's admin rights, and an elevated app
     // cannot receive files dragged in from normal windows (UIPI), and PrtSc / Win+Shift+S (ms-screenclip:) do not work
     // when started elevated. With an argument and no explorer shell running, explorer.exe hands the target to its COM
-    // host and does not become a shell or raise a taskbar.
-    if Command::new("explorer.exe").arg(&p).spawn().is_err() {
+    // host and does not become a shell or raise a taskbar. When it does not start, an elevated bar opens nothing.
+    if Command::new("explorer.exe").arg(&p).spawn().is_err() && !winrust_common::proc::elevated() {
         ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(&p).as_ptr(), null(), null(), SW_SHOWNORMAL);
     }
 }

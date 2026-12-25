@@ -24,10 +24,9 @@ pub(crate) unsafe fn fix_msix_pin(lnk: &[u16], target: &str) -> Option<String> {
     }
     let new = new.to_string_lossy().to_lowercase();
     let sl: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
-    let pf = sl.cast::<IPersistFile>().ok()?;
-    pf.Load(PCWSTR(lnk.as_ptr()), STGM(0)).ok()?;
+    sl.cast::<IPersistFile>().ok()?.Load(PCWSTR(lnk.as_ptr()), STGM(0)).ok()?;
     sl.SetPath(PCWSTR(wide(&new).as_ptr())).ok()?;
-    pf.Save(PCWSTR(lnk.as_ptr()), true).ok()?;
+    save_lnk(&sl, std::path::Path::new(&wstr_of(lnk)))?;
     Some(new)
 }
 
