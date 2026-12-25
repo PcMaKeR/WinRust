@@ -36,8 +36,9 @@ pub(super) unsafe fn paint(h: HWND) {
 
     // the section list
     let secs = sections();
+    let nav_h = nav_h(secs.len(), content_h(h));
     for (i, (glyph, name, _)) in secs.iter().enumerate() {
-        let r = RECT { left: sc(10), top: sc(NAV_TOP + NAV_H * i as i32), right: sc(SIDE_W - 10), bottom: sc(NAV_TOP + NAV_H * (i as i32 + 1) - 2) };
+        let r = RECT { left: sc(10), top: sc(NAV_TOP + nav_h * i as i32), right: sc(SIDE_W - 10), bottom: sc(NAV_TOP + nav_h * (i as i32 + 1) - 2) };
         let sel = i == SEC.get();
         if sel || hov == Some(Hit::Side(i)) {
             fill(dc, r, if sel { line } else { mix(side, p.text, 0.05) }, rr(16));

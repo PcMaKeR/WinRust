@@ -165,7 +165,8 @@ use windows_sys::Win32::{
 
 /// Right click on Start: the Win+X menu (Explorer's own is gone with the bar).
 /// Win+X: (label in ru/en/ja/pt/zh, target); "!" targets are actions of ours, the rest goes through `open`.
-const WINX_TOOLS: [(&str, &str, &str, &str, &str, &str); 17] = [
+type WinX = (&'static str, &'static str, &'static str, &'static str, &'static str, &'static str);
+const WINX_TOOLS: [WinX; 17] = [
     ("Центр мобильности", "Mobility Center", "モビリティ センター", "Central de Mobilidade", "移动中心", "mblctr.exe"),
     ("Приложения и возможности", "Apps and Features", "アプリと機能", "Aplicativos e Recursos", "应用和功能", "ms-settings:appsfeatures"),
     ("Электропитание", "Power Options", "電源オプション", "Opções de Energia", "电源选项", "powercfg.cpl"),
@@ -184,7 +185,7 @@ const WINX_TOOLS: [(&str, &str, &str, &str, &str, &str); 17] = [
     ("Рабочий стол", "Desktop", "デスクトップ", "Área de Trabalho", "桌面", "!desktop"),
     ("Представление задач", "Task View", "タスク ビュー", "Visão de Tarefas", "任务视图", "!taskview"),
 ];
-const WINX_POWER: [(&str, &str, &str, &str, &str, &str); 5] = [
+const WINX_POWER: [WinX; 5] = [
     ("Блокировка", "Lock", "ロック", "Bloquear", "锁定", "!lock"),
     ("Сон", "Sleep", "スリープ", "Suspender", "睡眠", "!sleep"),
     ("Гибернация", "Hibernate", "休止状態", "Hibernar", "休眠", "!hibernate"),

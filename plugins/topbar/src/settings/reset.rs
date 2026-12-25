@@ -76,6 +76,7 @@ pub(super) unsafe fn reset_section(h: HWND, s: usize) {
             off!(Opt::NoMenuHints);
         }
         10 => clock_format::reset(),
+        11 => off!(Opt::WinxHidden),
         // the Reset section: everything at once, the way its own row does
         _ => {
             clock_format::reset();

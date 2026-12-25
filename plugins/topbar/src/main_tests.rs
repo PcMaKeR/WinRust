@@ -303,6 +303,26 @@ mod bar_tests {
     }
 
     #[test]
+    fn a_hidden_win_x_item_takes_its_letter_with_it() {
+        use super::{winx_flipped, winx_hides, winx_items};
+        let shown = |hidden: &str| winx_items(hidden, true).into_iter().map(|(row, key, line)| (row.5, key, line)).collect::<Vec<_>>();
+        let divider = |hidden: &str| shown(hidden).into_iter().filter(|r| r.2).map(|r| r.0).collect::<Vec<_>>();
+        let all = shown("");
+        assert_eq!(all.iter().map(|r| r.1).collect::<Vec<_>>(), super::WINX_KEYS); // no file: every item with its letter
+        assert_eq!(divider(""), ["!lock"]);
+        let hidden = winx_flipped(&winx_flipped("no such item\n", "!term"), "!lock");
+        assert_eq!(hidden, "!term\n!lock\n"); // in menu order, without the line that names nothing
+        let left: Vec<_> = all.iter().filter(|r| !["!term", "!lock"].contains(&r.0)).map(|r| (r.0, r.1)).collect();
+        assert_eq!(shown(&hidden).iter().map(|r| (r.0, r.1)).collect::<Vec<_>>(), left); // the others keep their letters
+        assert_eq!(divider(&hidden), ["!sleep"]);
+        assert!(winx_hides(" !term\r\n", "!term") && !winx_hides(&hidden, "!termadmin")); // a whole line, not the start of one
+        assert_eq!(winx_flipped(&winx_flipped(&hidden, "!lock"), "!term"), "");
+        assert!(!winx_items("", false).iter().any(|r| r.0.5 == "!hibernate"));
+        let tools: String = super::WINX_TOOLS.iter().map(|row| format!("{}\n", row.5)).collect();
+        assert!(shown(&tools).len() == super::WINX_POWER.len() && divider(&tools).is_empty()); // nothing above to divide from
+    }
+
+    #[test]
     fn win_x_labels_have_a_text_in_the_languages_without_a_column() {
         use winrust_common::{Lang, tables::text};
         for (_, en, ..) in super::WINX_TOOLS.iter().chain(super::WINX_POWER.iter()) {

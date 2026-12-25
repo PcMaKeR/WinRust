@@ -38,6 +38,12 @@ pub(super) fn step(live: &[bool], from: Option<usize>, down: bool) -> Option<usi
     }
 }
 
+/// The height of a row of the section list, for `n` sections in a window `h` logical px high: in a low window the rows
+/// move closer together, so the last ones do not run under the search field.
+pub(super) fn nav_h(n: usize, h: i32) -> i32 {
+    NAV_H.min((h - NAV_TOP - 50) / n as i32)
+}
+
 /// Where each row starts, from the heights of the rows (logical px from the first row), with the end of the last one.
 pub(super) fn row_tops(heights: &[i32]) -> Vec<i32> {
     let mut v = Vec::with_capacity(heights.len() + 1);

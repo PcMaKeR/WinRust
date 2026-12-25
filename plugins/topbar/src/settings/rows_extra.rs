@@ -1,4 +1,4 @@
-//! Bar settings rows: windows/notifications, Dynamic Island, language, bar menu, and reset.
+//! Bar settings rows: windows/notifications, Dynamic Island, language, bar menu, Start button menu, and reset.
 
 use super::*;
 
@@ -180,6 +180,14 @@ pub(super) unsafe fn barmenu_rows() -> Vec<Row> {
         crate::barmenu::save(&crate::barmenu::default_order());
     }));
     v.push(toggle(t!("Сочетания клавиш в меню", "Keyboard shortcuts in the menu", ja: "メニューのショートカット キー", pt: "Atalhos de teclado no menu", zh: "菜单中的快捷键", es: "Atajos de teclado en el menú", de: "Tastenkürzel im Menü", fr: "Raccourcis clavier dans le menu", tr: "Menüde kısayol tuşları", tw: "選單中的鍵盤快速鍵", ko: "메뉴의 키보드 단축키", uk: "Сполучення клавіш у меню"), crate::opt(Opt::NoMenuHints) == 0, || flip(Opt::NoMenuHints)).hint(t!("Win+D у «Показать рабочий стол» и другие", "Win+D by 'Show the desktop' and the others", ja: "「デスクトップの表示」の Win+D など", pt: "Win+D em 'Mostrar a área de trabalho' e outros", zh: "“显示桌面”旁的 Win+D 等", es: "Win+D en 'Mostrar el escritorio' y otros", de: "Win+D bei „Desktop anzeigen“ und andere", fr: "Win+D à côté de « Afficher le Bureau », entre autres", tr: "'Masaüstünü göster' yanındaki Win+D ve diğerleri", tw: "「顯示桌面」旁的 Win+D 等", ko: "'바탕 화면 보이기'의 Win+D 등", uk: "Win+D біля «Показати робочий стіл» та інші")));
+    v
+}
+
+/// Every item of the Win+X menu with a switch, also one that cannot show now (Hibernate, off in Windows).
+pub(super) fn winx_rows() -> Vec<Row> {
+    let hidden = crate::winx_hidden();
+    let mut v = vec![head(t!("Какие пункты показывать", "Which items it shows", ja: "表示する項目", pt: "Quais itens aparecem", zh: "显示哪些项目", es: "Qué elementos se muestran", de: "Welche Einträge angezeigt werden", fr: "Éléments affichés", tr: "Hangi satırlar görünsün?", tw: "顯示項目", ko: "표시할 항목", uk: "Які пункти показувати"))];
+    v.extend(WINX_TOOLS.iter().chain(WINX_POWER.iter()).map(|row| toggle(crate::winx_label(row), !crate::winx_hides(&hidden, row.5), || crate::winx_flip(row.5))));
     v
 }
 

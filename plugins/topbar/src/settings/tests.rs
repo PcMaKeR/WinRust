@@ -62,6 +62,15 @@ fn scrolling_keeps_the_focused_row_in_view() {
 }
 
 #[test]
+fn the_section_list_ends_above_the_search_field() {
+    let n = sections().len();
+    assert_eq!(nav_h(n, 561), NAV_H); // the window as it opens
+    for h in [560, 520, 441] { // down to the smallest it can be dragged to
+        assert!(NAV_TOP + nav_h(n, h) * n as i32 <= h - 46, "{h}");
+    }
+}
+
+#[test]
 fn a_tall_note_pushes_the_rows_after_it_down() {
     let tops = row_tops(&[ROW, 90, ROW]);
     assert_eq!(tops, vec![0, ROW, ROW + 90, 2 * ROW + 90]);

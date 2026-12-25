@@ -63,23 +63,58 @@ pub(crate) unsafe fn open_terminal() {
     open(&wide(&terminal_exe()));
 }
 
+pub(super) fn winx_label(&(ru, en, ja, pt, zh, _): &WinX) -> &'static str {
+    winrust_common::tables::extra(en, t!(ru, en, ja: ja, pt: pt, zh: zh))
+}
+
+fn winx_file() -> PathBuf {
+    appdata_file(OPTS[Opt::WinxHidden as usize].1)
+}
+
+/// The Win+X items the user switched off: a target of `WINX_TOOLS` or `WINX_POWER` per line, "" without the file.
+pub(super) fn winx_hidden() -> String {
+    std::fs::read_to_string(winx_file()).unwrap_or_default()
+}
+
+pub(super) fn winx_hides(hidden: &str, to: &str) -> bool {
+    hidden.lines().any(|l| l.trim() == to)
+}
+
+/// The list with the item `to` switched over; lines that name no item go.
+pub(super) fn winx_flipped(hidden: &str, to: &str) -> String {
+    let all = WINX_TOOLS.iter().chain(WINX_POWER.iter()).map(|row| row.5);
+    all.filter(|t| winx_hides(hidden, t) != (*t == to)).map(|t| format!("{t}\n")).collect()
+}
+
+pub(super) fn winx_flip(to: &str) {
+    let text = winx_flipped(&winx_hidden(), to);
+    let _ = i18n::launch::as_user(|| std::fs::write(winx_file(), text));
+}
+
+/// The items the Win+X menu shows, each with its letter; true = a divider above: the first power item under the tools.
+pub(super) fn winx_items(hidden: &str, hibernate: bool) -> Vec<(&'static WinX, &'static str, bool)> {
+    let shows = |to: &str| !winx_hides(hidden, to) && (to != "!hibernate" || hibernate); // hibernation off in Windows: the item would do nothing (#458)
+    let tools = WINX_TOOLS.iter().filter(|row| shows(row.5)).count();
+    WINX_TOOLS.iter().chain(WINX_POWER.iter()).zip(WINX_KEYS).filter(|(row, _)| shows(row.5)).enumerate().map(|(i, (row, key))| (row, key, i > 0 && i == tools)).collect()
+}
+
 /// Right-click menu of the Start button (Win+X): opens at screen x `cx`.
 pub(super) unsafe fn start_menu(cx: i32) {
     let (mut items, mut targets, mut letters) = (Vec::new(), Vec::new(), Vec::new());
-    let hibernate = winrust_common::power::can_hibernate();
     let update = crate::mac() && crate::mac::update_waits(); // a Windows update waits for the restart (the macOS style)
-    for ((i, (ru, en, ja, pt, zh, to)), k) in WINX_TOOLS.iter().chain(WINX_POWER.iter()).enumerate().zip(WINX_KEYS) {
-        if *to == "!hibernate" && !hibernate {
-            continue; // switched off in Windows: the item would do nothing (#458)
-        }
-        let it = match *to {
+    for (row, k, line) in winx_items(&winx_hidden(), winrust_common::power::can_hibernate()) {
+        let to = row.5;
+        let it = match to {
             "!restart" if update => fly::MItem::new(t!("Обновить и перезагрузить", "Update and restart", tr: "Güncelleştir ve yeniden başlat", tw: "更新並重新啟動", zh: "更新并重启", es: "Actualizar y reiniciar", uk: "Оновити та перезавантажити")),
             "!shutdown" if update => fly::MItem::new(t!("Обновить и выключить", "Update and shut down", tr: "Güncelleştir ve kapat", tw: "更新並關機", zh: "更新并关机", es: "Actualizar y apagar", uk: "Оновити та завершити роботу")),
-            _ => fly::MItem::new(winrust_common::tables::extra(en, t!(*ru, *en, ja: *ja, pt: *pt, zh: *zh))),
+            _ => fly::MItem::new(winx_label(row)),
         };
-        items.push(if i == WINX_TOOLS.len() { it.sep() } else { it });
-        targets.push(*to);
+        items.push(if line { it.sep() } else { it });
+        targets.push(to);
         letters.push(k);
+    }
+    if items.is_empty() {
+        return; // every item is switched off
     }
     let head = (null_mut(), "\u{E700}", t!("Пуск", "Start", ja: "開始", pt: "Iniciar", zh: "启动", es: "Iniciar", fr: "Démarrer", tr: "Başlat", tw: "開始", uk: "Пуск").to_string(), String::new());
     fly::menu(cx, Some(head), items, move |i| {
