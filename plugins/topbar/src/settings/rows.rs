@@ -14,7 +14,7 @@ pub(super) unsafe fn rows(s: usize) -> Vec<Row> {
         7 => rows_extra::language_rows(),
         9 => rows_extra::barmenu_rows(),
         10 => clock_format::rows(),
-        11 => rows_extra::winx_rows(),
+        rows_extra::WINX => rows_extra::winx_rows(),
         about::SECTION => about::rows(),
         _ => rows_extra::reset_rows(),
     };

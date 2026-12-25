@@ -100,6 +100,12 @@ pub(crate) fn run_action(hwnd: HWND, id: u8) -> Option<String> {
             if let Some(d) = appdata_dir() { let _ = std::fs::remove_file(d.join("topbar-barmenu.txt")); }
             Some(t!("Меню панели сброшено к порядку Windows 10", "Bar menu reset to Windows 10 order", zh: "任务栏菜单已恢复 Windows 10 顺序", tw: "工作列選單已恢復 Windows 10 順序", es: "Menú de la barra restablecido al orden de Windows 10", ja: "バーメニューを Windows 10 の順序に戻しました", pt: "Menu da barra restaurado para a ordem do Windows 10", uk: "Меню панелі скинуто до порядку Windows 10", fr: "Menu de la barre remis dans l’ordre de Windows 10", de: "Leistenmenü auf Windows-10-Reihenfolge zurückgesetzt", tr: "Çubuk menüsü Windows 10 sırasına döndürüldü").into())
         }
+        7 => { // the items of the Start button's menu are known to the bar alone: its own window has their switches
+            let bar = look::topbar_hwnd();
+            unsafe { AllowSetForegroundWindow(u32::MAX) }; // ASFW_ANY: that window has to come to the front
+            let asked = !bar.is_null() && unsafe { PostMessageW(bar, st::bar_settings_msg(), st::BAR_SETTINGS_WINX, 0) } != 0;
+            (!asked).then(|| t!("Панель WinRust не запущена", "The WinRust bar is not running", ja: "WinRust のバーが起動していません", pt: "A barra do WinRust não está em execução", zh: "WinRust 任务栏未运行", cs: "Panel WinRust neběží", es: "La barra de WinRust no está en ejecución", de: "Die WinRust-Leiste läuft nicht", fr: "La barre WinRust n’est pas en cours d’exécution", tr: "WinRust çubuğu çalışmıyor", tw: "WinRust 工作列未執行", ko: "WinRust 표시줄이 실행 중이 아닙니다", uk: "Панель WinRust не запущено").into())
+        }
         2 => { open_notepad("topbar-shot.txt", SHOT_TEMPLATE); None }
         3 => { open_notepad("topbar-hide-tray-icons.txt", HIDE_TRAY_TEMPLATE); None }
         30..=45 => { super::barmenu_ui::restore((id - 30) as usize); None }
@@ -136,7 +142,7 @@ pub(crate) fn run_action(hwnd: HWND, id: u8) -> Option<String> {
                     "topbar-barmenu.txt", "topbar-preview-glass.txt", "topbar-dim-idle.txt", "topbar-dim-strength.txt",
                     "topbar-dim-delay.txt", "topbar-no-power.txt", "topbar-primary-only.txt", "topbar-stick.txt",
                     "topbar-second-no-widgets.txt", "topbar-island-all-screens.txt", "topbar-alttab-pointer.txt",
-                    "topbar-record-mic.txt", "topbar-start-program.txt",
+                    "topbar-record-mic.txt", "topbar-start-program.txt", "topbar-winx-hidden.txt",
                 ] {
                     let _ = std::fs::remove_file(d.join(f));
                 }

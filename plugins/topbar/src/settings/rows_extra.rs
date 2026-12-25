@@ -246,6 +246,8 @@ pub(super) unsafe fn barmenu_rows() -> Vec<Row> {
     v
 }
 
+pub(super) const WINX: usize = 11;
+
 /// Every item of the Win+X menu with a switch, also one that cannot show now (Hibernate, off in Windows).
 pub(super) fn winx_rows() -> Vec<Row> {
     let hidden = crate::winx_hidden();

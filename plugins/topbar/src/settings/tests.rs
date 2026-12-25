@@ -131,6 +131,12 @@ fn every_section_has_a_title_and_rows() {
 }
 
 #[test]
+fn the_section_winrust_settings_asks_for_has_a_switch_for_every_win_x_item() {
+    assert_eq!(sections()[rows_extra::WINX].1, t!("Меню кнопки «Пуск»", "Start button menu", tw: "「開始」按鈕選單"));
+    assert_eq!(unsafe { rows(rows_extra::WINX) }.iter().filter(|r| matches!(r.kind, Kind::Toggle(_))).count(), WINX_TOOLS.len() + WINX_POWER.len());
+}
+
+#[test]
 fn navigation_icons_have_a_separate_size_picker() {
     let page = unsafe { rows(2) };
     let row = page.iter().find(|r| r.label == "Значки кнопок панели").expect("navigation icon size picker");

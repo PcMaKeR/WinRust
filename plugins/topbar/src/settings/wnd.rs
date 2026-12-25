@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// Opens the window for the message of `style::bar_settings_msg`; `at` is its wParam.
+pub(crate) unsafe fn bar_settings_at(at: usize) {
+    bar_settings();
+    if at == i18n::style::BAR_SETTINGS_WINX && !WIN.get().is_null() {
+        goto(WIN.get(), rows_extra::WINX);
+    }
+}
+
 pub(crate) unsafe fn bar_settings() {
     let w = WIN.get();
     if !w.is_null() && IsWindow(w) != 0 {

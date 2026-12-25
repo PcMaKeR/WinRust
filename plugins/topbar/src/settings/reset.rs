@@ -84,7 +84,7 @@ pub(super) unsafe fn reset_section(h: HWND, s: usize) {
             off!(Opt::NoClock);
             relook(true);
         }
-        11 => off!(Opt::WinxHidden),
+        rows_extra::WINX => off!(Opt::WinxHidden),
         about::SECTION => {} // no settings there
         // the Reset section: everything at once, the way its own row does
         _ => reset_everything(),

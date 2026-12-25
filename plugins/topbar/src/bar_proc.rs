@@ -17,7 +17,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, l
         return 0;
     }
     if msg != 0 && msg == i18n::style::bar_settings_msg() {
-        bar_settings();
+        settings::bar_settings_at(wp);
         return 0;
     }
     if msg == WM_SETTINGCHANGE {
