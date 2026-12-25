@@ -17,9 +17,14 @@ pub(super) fn label(row: &Row) -> Option<&str> {
     }
 }
 
+/// Small letters, with the Turkish I, ı and İ as an i too: `to_lowercase` makes İ an i under a dot of its own, which no one types.
+fn fold(s: &str) -> String {
+    s.to_lowercase().replace("i\u{307}", "i").replace('ı', "i")
+}
+
 /// How well a row answers the words: 1 all of them are in its label, 2 the section or the page has the others, None not at all.
 fn rank(words: &[&str], label: &str, section: &str, page: &str) -> Option<u8> {
-    let (label, around) = (label.to_lowercase(), format!("{section} {page}").to_lowercase());
+    let (label, around) = (fold(label), fold(&format!("{section} {page}")));
     let own = words.iter().filter(|w| label.contains(**w)).count();
     if own == words.len() {
         return Some(1);
@@ -38,7 +43,7 @@ pub(super) struct Hit {
 
 /// What answers `query`: matching visible pages first, then settings, the closest ones on top.
 pub(super) fn hits_with(pages: &[Page], query: &str, visible: impl Fn(usize) -> bool) -> Vec<Hit> {
-    let query = query.trim().to_lowercase();
+    let query = fold(query.trim());
     let words: Vec<&str> = query.split_whitespace().collect();
     let mut hits: Vec<(u8, Hit)> = vec![];
     for (page, pg) in pages.iter().enumerate().filter(|(i, _)| !words.is_empty() && visible(*i)) {
@@ -50,17 +55,17 @@ pub(super) fn hits_with(pages: &[Page], query: &str, visible: impl Fn(usize) -> 
             hits.extend(views.map(|(n, name)| (n, Hit { page, section: String::new(), name })));
         }
         if page == TOPBAR_PAGE {
-            // These rows are static labels and callbacks. Searching never reads the registry.
-            let section = topbar_opts::enhancements::title();
-            for row in topbar_opts::enhancements::rows() {
-                let Some(name) = label(&row) else { continue };
-                let hint = if let Row::Hint(_, text) = &row { text.as_str() } else { "" };
-                if let Some(n) = rank(&words, name, section, &pg.title).or_else(|| rank(&words, hint, name, &pg.title)) {
-                    hits.push((n, Hit { page, section: section.into(), name: name.into() }));
-                }
-            }
             let views = topbar_opts::view_titles().into_iter().filter_map(|name| Some((rank(&words, &name, "", &pg.title)?, name)));
             hits.extend(views.map(|(n, name)| (n, Hit { page, section: String::new(), name })));
+            topbar_opts::with_rows(|cards| {
+                for (section, row) in cards.iter().flat_map(|(title, rows)| rows.iter().map(move |r| (title, r))) {
+                    let Some(name) = label(row) else { continue };
+                    let hint = if let Row::Hint(_, text) = row { text.as_str() } else { "" };
+                    if let Some(n) = rank(&words, name, section, &pg.title).or_else(|| rank(&words, hint, name, &pg.title)) {
+                        hits.push((n, Hit { page, section: section.clone(), name: name.into() }));
+                    }
+                }
+            });
         }
         if matches!(page, SECURITY_PAGE | TOPBAR_PAGE | APPS_PAGE) {
             continue;
@@ -148,6 +153,7 @@ mod tests {
     #[test]
     fn enhancements_are_searchable_without_opening_the_card() {
         let v = pages();
+        topbar_opts::rows(); // read with the page, as when the window starts
         let hits = hits_with(&v, "f1", |_| true);
         assert!(hits.iter().any(|h| h.page == TOPBAR_PAGE && h.section == topbar_opts::enhancements::title()));
         assert!(hits_with(&v, "f1", |i| i != TOPBAR_PAGE).is_empty());
@@ -157,6 +163,39 @@ mod tests {
             topbar_opts::open_view(&hit.section);
             assert!(place(&topbar_opts::rows(), &hit.section, &hit.name).is_some());
             topbar_opts::close_view();
+        }
+    }
+
+    #[test]
+    fn every_row_of_the_topbar_cards_is_found_and_opened() {
+        let v = pages();
+        topbar_opts::rows();
+        let mut all = vec![];
+        topbar_opts::with_rows(|cards| all.extend(cards.iter().flat_map(|(t, rows)| rows.iter().filter_map(label).map(|l| (t.clone(), l.to_string())))));
+        assert!(all.len() > 100);
+        for (section, name) in all {
+            assert!(hits_with(&v, &name, |_| true).iter().any(|h| (&h.section, &h.name) == (&section, &name)), "{section}: {name}");
+            topbar_opts::open_view(&section);
+            assert!(place(&topbar_opts::rows(), &section, &name).is_some(), "{section}: {name}");
+            topbar_opts::go_cards();
+        }
+        // the row of the Win+X items: a word left out, words of its hint
+        for q in ["меню пуск", "кнопки пуск", "win+x"] {
+            assert!(hits_with(&v, q, |_| true).iter().any(|h| h.name.starts_with("Меню кнопки «Пуск»")), "{q}");
+        }
+    }
+
+    #[test]
+    fn the_default_apps_are_found_before_their_page_opens() {
+        assert!(hits_with(&crate::pages(), "файловый менеджер", |_| true).iter().any(|h| h.page == DEFAULT_APPS_PAGE));
+    }
+
+    #[test]
+    fn turkish_letters_are_found_in_any_case() {
+        let mut v = pages();
+        v[1].rows = ["Başlat düğmesi menüsü…", "İşlemci yükü", "Izgara biçiminde Başlat"].map(|s| Row::Info(s.into(), String::new())).into();
+        for (q, name) in [("başlat menüsü", 0), ("BAŞLAT DÜĞMESİ", 0), ("işlemci", 1), ("İŞLEMCİ YÜKÜ", 1), ("ızgara", 2), ("IZGARA", 2)] {
+            assert_eq!(hits_with(&v, q, |i| i == 1).iter().map(|h| Some(h.name.as_str())).collect::<Vec<_>>(), [label(&v[1].rows[name])], "{q}");
         }
     }
 

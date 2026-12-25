@@ -32,6 +32,7 @@ const VIEWS: [TopbarView; 9] = [
 
 thread_local! {
     static VIEW: Cell<TopbarView> = const { Cell::new(TopbarView::Home) };
+    static ROWS: RefCell<Vec<(String, Vec<Row>)>> = const { RefCell::new(Vec::new()) }; // each card's title and rows, for the search
 }
 
 const CARD_TOP: i32 = HEAD + 12;
@@ -103,6 +104,15 @@ pub(crate) fn page_title() -> String {
 
 pub(crate) fn view_titles() -> Vec<String> {
     VIEWS.iter().map(|&v| card_meta(v).2).collect()
+}
+
+/// Reads the rows of every card along with the page: the search looks through them on every mouse move.
+pub(super) fn read_rows() {
+    ROWS.set(VIEWS.iter().map(|&v| (card_meta(v).2, sections::rows_for(v))).collect());
+}
+
+pub(crate) fn with_rows(f: impl FnOnce(&[(String, Vec<Row>)])) {
+    ROWS.with_borrow(|r| f(r));
 }
 
 pub(crate) fn open_view(title: &str) {
