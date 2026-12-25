@@ -205,15 +205,11 @@ pub fn friendly_update_error(raw: &str) -> String {
 /// Strictly read-only (for showing whether an update is available before prompting UAC).
 /// Full Ed25519 signature + SHA-256 verification still runs in the elevated updater before applying anything.
 pub fn check_latest_unelevated(installed_ver: &str) -> Result<Option<String>, String> {
-    use std::os::windows::process::CommandExt;
     if !RELEASES_FIT_CPU {
         return Err(no_release_for_cpu());
     }
     let url = format!("{RELEASE_BASE}/latest/download/manifest.txt");
-    let out = std::process::Command::new(crate::launch::system_program("curl.exe"))
-        .args(["-sSL", "--retry", "1", "--max-time", "15", "-w", "\n__HTTP__%{http_code}", &url])
-        .creation_flags(0x0800_0000)
-        .output()
+    let out = crate::launch::output_as_user(&crate::launch::system_program("curl.exe"), &["-sSL", "--retry", "1", "--max-time", "15", "-w", "\n__HTTP__%{http_code}", &url])
         .map_err(|e| friendly_update_error(&e.to_string()))?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);

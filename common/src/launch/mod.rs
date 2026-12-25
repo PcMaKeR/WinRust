@@ -22,7 +22,7 @@ mod session;
 
 pub use job::leave_job;
 pub use paths::{file_command_lines, is_program, program_data_dir, program_files_dir, system_program};
-pub use rights::as_user;
+pub use rights::{as_user, output_as_user};
 pub use session::has_session_user_token;
 
 use paths::{args_cmdline, cpl_target, exe_target, explorer_select_arg, ext_of, line_params, quoted_arg, script_line, shortcut_line};

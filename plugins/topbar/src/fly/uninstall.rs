@@ -40,12 +40,12 @@ fn names_of(names: &HashMap<String, String>, id: &str) -> Vec<String> {
     v
 }
 
-/// Runs `script` in a hidden Windows PowerShell: what it wrote, or Windows' reason for the failure.
+/// Runs `script` in a hidden Windows PowerShell: what it wrote, or Windows' reason for the failure. Not with the bar's admin
+/// rights: the user's environment can name code that every .NET program loads, and the user's own packages need none.
 fn powershell(script: &str) -> Result<String, String> {
-    const BELOW_NORMAL: u32 = 0x4000;
-    let script = format!("$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new(); try {{ {script} }} catch {{ $_.Exception.Message; exit 1 }}");
-    let out = Command::new(winrust_common::launch::system_program("powershell.exe")).args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .creation_flags(NO_WINDOW | BELOW_NORMAL).output().map_err(|e| e.to_string())?;
+    use winrust_common::{launch::{output_as_user, system_program}, proc::powershell};
+    let script = powershell::script(&format!("$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new(); try {{ {script} }} catch {{ $_.Exception.Message; exit 1 }}"));
+    let out = output_as_user(&system_program("powershell.exe"), &["-NoProfile", "-NonInteractive", "-Command", &script]).map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if out.status.success() { Ok(text) } else if text.is_empty() { Err(out.status.to_string()) } else { Err(text) }
 }
