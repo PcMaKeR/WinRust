@@ -187,7 +187,7 @@ pub(crate) unsafe fn update() {
     let quiet = mix(p_.text, p_.dim, 0.45);
     let mut words: Vec<(String, u32)> = Vec::new();
     let lang = LANG_LABEL.with_borrow(|l| short_lang(l));
-    if !lang.is_empty() {
+    if !lang.is_empty() && opt(Opt::NoLang) == 0 {
         words.push((lang, quiet));
     }
     let (pct, ac) = BAT.get();
@@ -345,7 +345,7 @@ mod tests {
     #[test]
     fn the_status_symbols_stand_evenly() {
         // 3 px a unit; the volume's ink 45 px, "77%" 66 px
-        let s = crate::mac::status_layout(3.0, 45, Some(66));
+        let s = crate::mac::status_layout(3.0, 45, Some(66), true);
         let wifi = (s.wifi.0 - 25, s.wifi.0 - 25 + 51); // a 41 px symbol is 51 px wide
         let pad = wifi.0 - s.pill;
         assert_eq!(pad, 27);
@@ -353,8 +353,10 @@ mod tests {
         assert_eq!(s.w - (s.pct + 66), pad); // and after the percentage
         assert_eq!((s.wifi.1, s.bat.2), (41, 33)); // one height: the symbol is as tall as its size, the battery a little less
         assert!(s.cuts.0 > wifi.1 && s.cuts.0 < s.vol && s.cuts.1 > s.vol + 45 && s.cuts.1 < s.bat.0);
-        let none = crate::mac::status_layout(3.0, 45, None);
+        let none = crate::mac::status_layout(3.0, 45, None, true);
         assert_eq!((none.bat.0, none.w), (-1, none.vol + 45 + pad)); // no battery: the pill ends after the volume
+        let bare = crate::mac::status_layout(3.0, 45, None, false);
+        assert_eq!((bare.lang, bare.pill, bare.w), (0, 0, none.w - none.pill)); // no language: the pill starts the group
     }
 
     #[test]

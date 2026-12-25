@@ -77,7 +77,7 @@ pub(crate) fn side() -> (f32, f32) {
 /// the same as at the pill's two ends.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub(crate) struct Status {
-    pub lang: i32,      // the language slot's width
+    pub lang: i32,      // the language slot's width (0: switched off)
     pub pill: i32,      // where the pill starts
     pub wifi: (i32, i32), // the network symbol: its centre and its size (the symbol is 1.25 of it wide, as tall as it)
     pub vol: i32,       // the volume's ink: its left edge
@@ -88,13 +88,13 @@ pub(crate) struct Status {
 }
 
 /// `u`: px per unit (a symbol's box is 16 units); `vol_w`: the volume glyph's ink; `pct_w`: the percentage's text,
-/// None without a battery.
-pub(crate) fn status_layout(u: f32, vol_w: i32, pct_w: Option<i32>) -> Status {
+/// None without a battery; `lang`: the input language shows.
+pub(crate) fn status_layout(u: f32, vol_w: i32, pct_w: Option<i32>, lang: bool) -> Status {
     let r = |v: f32| (v * u).round() as i32;
     let (pad, gap) = (r(9.0), r(9.0));
-    let (lang, size) = (r(36.0), r(13.5)); // as tall as the volume glyph's ink
+    let (lang, size) = (if lang { r(36.0) } else { 0 }, r(13.5)); // as tall as the volume glyph's ink
     let wifi_w = (size as f32 * 1.25).round() as i32;
-    let pill = lang + r(2.0);
+    let pill = if lang > 0 { lang + r(2.0) } else { 0 };
     let x0 = pill + pad;
     let vol = x0 + wifi_w + gap;
     let mut st = Status { lang, pill, wifi: (x0 + wifi_w / 2, size), vol, bat: (-1, r(22.0), r(11.0)), cuts: (vol - gap / 2, i32::MAX), ..Default::default() };
@@ -114,12 +114,14 @@ thread_local! {
 }
 
 /// The status group as it stands now, and the volume glyph's ink in its font: where it starts in the glyph's cell
-/// (x, then y from the cell's top) and its size. Measured again only when the fonts or the percentage change.
+/// (x, then y from the cell's top) and its size. Measured again only when the fonts, the percentage or the
+/// language's switch change.
 pub(crate) unsafe fn status() -> (Status, [i32; 4]) {
     let [_, f_small, f_glyph, _] = bar_fonts();
     let pct = BAT.get().0;
     let u = side().1 * crate::SCALE.get();
-    let key = crate::FONTS.get()[0].1 ^ key_of((pct, u.to_bits())) | 1;
+    let lang = opt(Opt::NoLang) == 0;
+    let key = crate::FONTS.get()[0].1 ^ key_of((pct, u.to_bits(), lang)) | 1;
     let (k, st, ink) = STATUS.get();
     if k == key {
         return (st, ink);
@@ -141,7 +143,7 @@ pub(crate) unsafe fn status() -> (Status, [i32; 4]) {
     let pw = (pct >= 0).then(|| text_size(dc, f_small, &format!("{pct}%")).0);
     SelectObject(dc, old);
     DeleteDC(dc);
-    let st = status_layout(u, ink[1], pw);
+    let st = status_layout(u, ink[1], pw, lang);
     STATUS.set((key, st, ink));
     (st, ink)
 }
