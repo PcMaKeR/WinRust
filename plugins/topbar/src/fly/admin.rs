@@ -60,11 +60,13 @@ pub(crate) enum Launcher {
     Packaged(IContextMenu, usize, String),
 }
 
+/// The packages of Windows Terminal; with both installed "Terminal (Admin)" opens the first.
+const FAMILIES: [&str; 2] = ["Microsoft.WindowsTerminal_8wekyb3d8bbwe", "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe"];
+
 // A pin made from a running Terminal can have only the private WindowsTerminal.exe
 // target. Its shortcut has no working runas verb. Resolve the matching package's
 // wt.exe on invocation, never the default wt on PATH (which can be another edition).
 fn terminal(id: &str, target: &str) -> Option<&'static str> {
-    const FAMILIES: [&str; 2] = ["Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe", "Microsoft.WindowsTerminal_8wekyb3d8bbwe"];
     if let Some((family, app)) = id.split_once('!') {
         return FAMILIES.into_iter().find(|f| app.eq_ignore_ascii_case("App") && family.eq_ignore_ascii_case(f));
     }
@@ -76,6 +78,17 @@ fn terminal(id: &str, target: &str) -> Option<&'static str> {
 impl Launcher {
     pub(crate) fn terminal_pin(pin: &Pin) -> Option<Self> {
         terminal(&pin.aumid, &pin.target).map(|family| Self::Terminal(family, pin.args.clone()))
+    }
+
+    /// "Terminal (Admin)" of Win+X: a new window of Windows Terminal, PowerShell without it. Not its app execution alias, which
+    /// the plain item opens: for an alias Windows opens the asking process with the user's rights, and the helper, made by the
+    /// elevated bar, is closed to them. That ends in "access denied", without a prompt.
+    pub(crate) fn admin_terminal() -> Self {
+        Self::admin_terminal_of(|family| unsafe { package_dir(family) }.is_some())
+    }
+
+    fn admin_terminal_of(installed: impl Fn(&str) -> bool) -> Self {
+        FAMILIES.into_iter().find(|f| installed(f)).map_or_else(|| Self::File(wide(&i18n::launch::system_program("powershell"))), |f| Self::Terminal(f, String::new()))
     }
 
     /// Returns a Win32 launcher suitable for the `runasuser` verb (excluding MSIX packages, aliases,
@@ -263,6 +276,17 @@ mod tests {
         assert_eq!(terminal("other!App", path), None);
         assert_eq!(terminal("", r"c:\bin\windowsterminal.exe"), None);
         assert_eq!(terminal("", &path.replace("8wekyb3d8bbwe", "other")), None);
+    }
+
+    #[test]
+    fn the_admin_terminal_is_an_installed_package_else_powershell() {
+        let [stable, preview] = FAMILIES;
+        let pick = |have: &[&str]| match Launcher::admin_terminal_of(|f| have.contains(&f)) {
+            Launcher::Terminal(family, args) => format!("{family}{args}"),
+            Launcher::File(path) => wstr_of(&path),
+            Launcher::Packaged(..) => String::new(),
+        };
+        assert_eq!([pick(&[preview, stable]), pick(&[preview]), pick(&[])], [stable.to_string(), preview.to_string(), i18n::launch::system_program("powershell")]);
     }
 
     #[test]
