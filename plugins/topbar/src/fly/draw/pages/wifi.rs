@@ -88,7 +88,7 @@ pub(in crate::fly::draw) unsafe fn paint_wifi(dc: HDC, k: Kind, w: i32, f_txt: H
                 if nets.is_empty() {
                     SelectObject(dc, f_txt);
                     let label = if !NET_READY.get() {
-                        t!("Поиск сетей…", "Looking for networks…", ja: "ネットワークを検索中…", pt: "Procurando redes…", zh: "正在查找网络…", es: "Buscando redes…", tw: "正在尋找網路…", uk: "Пошук мереж…")
+                        t!("Поиск сетей…", "Looking for networks…", ja: "ネットワークを検索中…", pt: "Procurando redes…", zh: "正在查找网络…", es: "Buscando redes…", tr: "Ağlar aranıyor…", tw: "正在尋找網路…", uk: "Пошук мереж…")
                     } else if on {
                         t!("Рядом нет сетей", "No networks nearby", ja: "近くにネットワークがありません", pt: "Nenhuma rede por perto", zh: "附近没有网络", es: "No hay redes cerca", de: "Keine Netzwerke in der Nähe", fr: "Aucun réseau à proximité", tr: "Yakında ağ yok", tw: "附近沒有網路", uk: "Поблизу немає мереж")
                     } else {

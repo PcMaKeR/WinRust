@@ -9,8 +9,9 @@ pub fn extra(en: &str, or: &'static str) -> &'static str {
 
 /// Localize a WinRust Start menu shortcut without changing its path or pin identity.
 pub fn start_name(stem: &str) -> &str {
-    if stem.starts_with("WinRust ") && crate::lang!() == Lang::ZhTw {
-        return text(Lang::ZhTw, stem).unwrap_or(stem);
+    let l = crate::lang!();
+    if stem.starts_with("WinRust ") && matches!(l, Lang::ZhTw | Lang::Tr) {
+        return text(l, stem).unwrap_or(stem);
     }
     stem
 }
@@ -452,6 +453,55 @@ pub fn text(l: Lang, en: &str) -> Option<&'static str> {
             "WinRust Disk Management" => "WinRust Disk Yönetimi",
             "WinRust Player" => "WinRust Medya Oynatıcı",
             "WinRust Notifications" => "WinRust Bildirimler",
+            "no AutoRestartShell backup: the value was left in place" => "AutoRestartShell yedeği yok: değer olduğu gibi bırakıldı",
+            "Windows Terminal" => "Windows Terminal",
+            "Paint" => "Paint",
+            "File search" => "Dosya araması",
+            "Taskbar" => "Görev çubuğu",
+            "Explorer replacement" => "Explorer yerine geçen",
+            "Disk analysis" => "Disk analizi",
+            "Photo viewer" => "Fotoğraf görüntüleyici",
+            "Shortcuts" => "Kısayollar",
+            "Shortcut settings for every installed WinRust tool: global and in-window keys, with conflict checks." => "Yüklü her WinRust aracı için kısayol ayarları: genel ve pencere içi tuşlar, çakışma denetimiyle.",
+            "Nothing in the system is changed: a file in Program Files and a 'WinRust Shortcuts' Start menu shortcut." => "Sistem ayarları değişmez; Program Files içine bir dosya ve Başlat menüsüne 'WinRust Shortcuts' kısayolu eklenir.",
+            "File manager" => "Dosya yöneticisi",
+            "Notepad, Calculator & co." => "Not Defteri, Hesap Makinesi vb.",
+            "Own Notepad, Calculator, Registry Editor, Event Viewer, Device Manager, Disk Management, media player and notifications: 'WinRust ...' Start menu shortcuts." => "Kendi Not Defteri, Hesap Makinesi, Kayıt Defteri Düzenleyicisi, Olay Görüntüleyicisi, Aygıt Yöneticisi, Disk Yönetimi, medya oynatıcı ve bildirimler: Başlat menüsünde 'WinRust ...' kısayolları.",
+            "Notepad, Calculator, regedit, Event Viewer, Device Manager, Disk Management and Windows Media Player will be REPLACED by the WinRust ones (through the registry, system files stay). Uninstalling wintools brings them back." => "Not Defteri, Hesap Makinesi, regedit, Olay Görüntüleyicisi, Aygıt Yöneticisi, Disk Yönetimi ve Windows Media Player yerine WinRust olanları GEÇECEK (kayıt defteri üzerinden; sistem dosyaları kalır). wintools kaldırılınca geri gelirler.",
+            "Turn off the junk" => "Gereksizleri kapat",
+            "Remove apps" => "Uygulamaları kaldır",
+            "Text file" => "Metin dosyası",
+            "Media file" => "Medya dosyası",
+            "Activities" => "Etkinlikler",
+            "Animals & nature" => "Hayvanlar ve doğa",
+            "Apps and Features" => "Uygulamalar ve Özellikler",
+            "Blue" => "Mavi",
+            "Date and time, time zone" => "Tarih ve saat, saat dilimi",
+            "Desktop" => "Masaüstü",
+            "Flags" => "Bayraklar",
+            "Food & drink" => "Yiyecek ve içecek",
+            "Graphite" => "Grafit",
+            "Green" => "Yeşil",
+            "Hibernate" => "Hazırda beklet",
+            "Language and region" => "Dil ve bölge",
+            "Lock" => "Kilitle",
+            "Most recently used" => "En son kullanılanlar",
+            "Network Connections" => "Ağ Bağlantıları",
+            "Objects" => "Nesneler",
+            "Open search" => "Aramayı aç",
+            "Orange" => "Turuncu",
+            "People & body" => "İnsanlar ve vücut",
+            "Pink" => "Pembe",
+            "Purple" => "Mor",
+            "Red" => "Kırmızı",
+            "Sleep" => "Uyku",
+            "Smileys & emotion" => "İfadeler ve duygular",
+            "Symbols" => "Simgeler",
+            "System" => "Sistem",
+            "Terminal" => "Terminal",
+            "Travel & places" => "Seyahat ve yerler",
+            "Windows Update" => "Windows Update",
+            "Yellow" => "Sarı",
             _ => return None,
         },
         Lang::ZhTw => match en {

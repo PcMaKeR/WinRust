@@ -195,7 +195,7 @@ This REMOVES the apps above FOR GOOD, there is no undo. Type YES to continue: ",
 上記のアプリを完全に削除します。元に戻せません。続けるには YES と入力してください: ", pt: "
 Isto REMOVE os aplicativos acima DEFINITIVAMENTE, não há como desfazer. Digite YES para continuar: ", zh: "
 这将永久删除上面的应用，无法撤销。输入 YES 继续: ", es: "
-Esto QUITARÁ las aplicaciones anteriores PARA SIEMPRE; no se puede deshacer. Escribe YES para continuar: ", tw: "
+Esto QUITARÁ las aplicaciones anteriores PARA SIEMPRE; no se puede deshacer. Escribe YES para continuar: ", tr: "\nYukarıdaki uygulamalar KALICI OLARAK SİLİNİR, geri alma yok. Devam etmek için YES yaz:", tw: "
 這將永久移除上述應用程式，且無法復原。請輸入 YES 以繼續: ", uk: "
 Це НАЗАВЖДИ ВИДАЛИТЬ зазначені вище програми, скасувати дію неможливо. Введіть YES, щоб продовжити: "));
         let _ = std::io::stdout().flush();
@@ -208,7 +208,7 @@ Press Enter to close.", ja: "
 Enter キーを押すと閉じます。", pt: "
 Pressione Enter para fechar.", zh: "
 按 Enter 关闭。", es: "
-Pulsa Enter para cerrar.", tw: "
+Pulsa Enter para cerrar.", tr: "\nKapatmak için Enter'a bas.", tw: "
 請按 Enter 鍵關閉。", uk: "
 Натисніть Enter, щоб закрити."));
         let _ = std::io::stdin().read_line(&mut line);

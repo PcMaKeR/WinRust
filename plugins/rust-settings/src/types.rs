@@ -140,6 +140,8 @@ pub(crate) enum Cmd {
     ResetUiFont,
     /// Opens Windows Settings > Default apps on the page of this registered app; `true`: it is already the default.
     DefaultApps(String, bool),
+    /// Asks for the exe that opens folder windows in place of rust-explorer; `true` puts rust-explorer back.
+    FileManager(bool),
     /// Defender's command line tool with these arguments.
     Defender(&'static [&'static str]),
     /// Opens a Windows Security (`windowsdefender://`) page directly.

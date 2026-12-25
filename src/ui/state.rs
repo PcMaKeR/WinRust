@@ -79,10 +79,10 @@ pub(crate) static STEPS: Mutex<Vec<(usize, bool)>> = Mutex::new(Vec::new());
 /// A section's caption on the custom page.
 pub(super) fn group_name(g: u8) -> &'static str {
     match g {
-        SHELL => t!("Оболочка: панель задач и Проводник", "Shell: the taskbar and Explorer", ja: "シェル: タスクバーとエクスプローラー", pt: "Shell: barra de tarefas e Explorer", zh: "外壳：任务栏和资源管理器", es: "Shell: la barra de tareas y el Explorador", tw: "殼層：工作列與檔案總管", uk: "Оболонка: панель завдань і Провідник"),
-        REPLACE => t!("Замены программ Windows", "Replacements for Windows programs", ja: "Windows プログラムの置き換え", pt: "Substitutos de programas do Windows", zh: "替换 Windows 程序", es: "Reemplazos para programas de Windows", tw: "取代 Windows 內建程式", uk: "Заміни програм Windows"),
-        APPS => t!("Программы, которые ничего не меняют в Windows", "Apps that change nothing in Windows", ja: "Windows を何も変更しないアプリ", pt: "Apps que não mudam nada no Windows", zh: "不更改 Windows 的程序", es: "Aplicaciones que no cambian nada en Windows", tw: "不更動 Windows 設定的應用程式", uk: "Програми, які нічого не змінюють у Windows"),
-        _ => t!("Очистка Windows: только по вашему выбору", "Windows clean-up: only when you choose", ja: "Windows のクリーンアップ: 選択したときのみ", pt: "Limpeza do Windows: só quando você escolher", zh: "Windows 清理：仅在手动选择时", es: "Limpieza de Windows: solo si usted la elige", tw: "Windows 清理：僅在您選擇時執行", uk: "Очищення Windows: лише за вашим вибором"),
+        SHELL => t!("Оболочка: панель задач и Проводник", "Shell: the taskbar and Explorer", ja: "シェル: タスクバーとエクスプローラー", pt: "Shell: barra de tarefas e Explorer", zh: "外壳：任务栏和资源管理器", es: "Shell: la barra de tareas y el Explorador", tr: "Kabuk: görev çubuğu ve Explorer", tw: "殼層：工作列與檔案總管", uk: "Оболонка: панель завдань і Провідник"),
+        REPLACE => t!("Замены программ Windows", "Replacements for Windows programs", ja: "Windows プログラムの置き換え", pt: "Substitutos de programas do Windows", zh: "替换 Windows 程序", es: "Reemplazos para programas de Windows", tr: "Windows programlarının yerine geçenler", tw: "取代 Windows 內建程式", uk: "Заміни програм Windows"),
+        APPS => t!("Программы, которые ничего не меняют в Windows", "Apps that change nothing in Windows", ja: "Windows を何も変更しないアプリ", pt: "Apps que não mudam nada no Windows", zh: "不更改 Windows 的程序", es: "Aplicaciones que no cambian nada en Windows", tr: "Windows'ta hiçbir şeyi değiştirmeyen uygulamalar", tw: "不更動 Windows 設定的應用程式", uk: "Програми, які нічого не змінюють у Windows"),
+        _ => t!("Очистка Windows: только по вашему выбору", "Windows clean-up: only when you choose", ja: "Windows のクリーンアップ: 選択したときのみ", pt: "Limpeza do Windows: só quando você escolher", zh: "Windows 清理：仅在手动选择时", es: "Limpieza de Windows: solo si usted la elige", tr: "Windows temizliği: yalnızca sen seçersen", tw: "Windows 清理：僅在您選擇時執行", uk: "Очищення Windows: лише за вашим вибором"),
     }
 }
 

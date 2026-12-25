@@ -94,9 +94,25 @@ pub fn replacement_file_manager() -> Option<PathBuf> {
     (reg::get_dword(r"HKCU\Software\rs-shell", "ReplaceExplorer") == Some(1)).then(file_manager).flatten()
 }
 
+/// A file manager the user put in place of rust-explorer for folder windows (`HKCU\Software\rs-shell`, `FileManager`:
+/// the full path of its exe). rust-explorer still draws the desktop; delete the value to go back.
+pub fn external_file_manager() -> Option<PathBuf> {
+    reg::get_text(r"HKCU\Software\rs-shell", "FileManager").map(PathBuf::from).filter(|p| p.is_file())
+}
+
+/// Sets the external file manager; an empty path puts rust-explorer back.
+pub fn set_external_file_manager(exe: &str) -> bool {
+    const KEY: &str = r"HKCU\Software\rs-shell";
+    if exe.is_empty() { reg::delete_value(KEY, "FileManager") } else { reg::set_text(KEY, "FileManager", exe) }
+}
+
 /// "Show in folder": opens `path`'s folder with the file selected in the installed rust-explorer, else in Windows Explorer.
 pub fn reveal(path: &str) {
     use std::{os::windows::process::CommandExt, process::Command};
+    if external_file_manager().is_some() {
+        files::Target::Select(path.to_string()).launch(std::path::Path::new(""), false);
+        return;
+    }
     let _ = match file_manager() {
         Some(rx) => Command::new(rx).raw_arg(format!("/select,\"{path}\"")).spawn(),
         None => Command::new(launch::system_program("explorer.exe")).raw_arg(format!("/select,\"{path}\"")).spawn(),
@@ -112,7 +128,10 @@ pub fn is_this_pc_address(address: &str) -> bool {
 
 /// Open the supported This PC address in the active replacement; leave other addresses alone.
 pub fn open_this_pc(address: &str) -> bool {
-    is_this_pc_address(address) && replacement_file_manager().is_some_and(|exe| launch::executable_args(&exe, &[THIS_PC]))
+    is_this_pc_address(address) && replacement_file_manager().is_some_and(|exe| match external_file_manager() {
+        Some(external) => launch::executable_args(&external, &[]),
+        None => launch::executable_args(&exe, &[THIS_PC]),
+    })
 }
 
 /// The Windows build number (19045 = Windows 10 22H2, 22000 and up = Windows 11), read once. 0 if the registry will not say.
@@ -213,10 +232,10 @@ macro_rules! __lang {
 mod tests {
     #[test]
     fn tests_run_in_russian() {
-        assert_eq!(t!("да", "yes"), "да");
-        assert_eq!(tf!("{} шт", "{} pcs", 3), "3 шт");
-        assert_eq!(t!("да", "yes", ja: "はい", pt: "sim", zh: "是", uk: "так"), "да");
-        assert_eq!(tf!("{} шт", "{} pcs", ja: "{} 個", pt: "{} un.", zh: "{} 个", uk: "{} шт", 3), "3 шт");
+        assert_eq!(t!("да", "yes", tr: "evet"), "да");
+        assert_eq!(tf!("{} шт", "{} pcs", tr: "{} adet", 3), "3 шт");
+        assert_eq!(t!("да", "yes", ja: "はい", pt: "sim", zh: "是", tr: "evet", uk: "так"), "да");
+        assert_eq!(tf!("{} шт", "{} pcs", ja: "{} 個", pt: "{} un.", zh: "{} 个", tr: "{} adet", uk: "{} шт", 3), "3 шт");
     }
 
     #[test]

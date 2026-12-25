@@ -32,7 +32,21 @@ impl Target {
         Self::directory(args)
     }
 
+    /// Arguments for an external file manager: it has no `--select`, so the file's folder opens.
+    fn external_args(&self, new_window: bool) -> Vec<String> {
+        let dir = match self {
+            Self::Default => None,
+            Self::Directory(path) => Some(path.clone()),
+            Self::Select(path) => Path::new(path).parent().map(|d| d.to_string_lossy().into_owned()),
+        };
+        dir.into_iter().chain(new_window.then(|| "--new-window".to_string())).collect()
+    }
+
     pub fn launch(&self, executable: &Path, new_window: bool) -> bool {
+        if let Some(external) = crate::external_file_manager() {
+            let args = self.external_args(new_window);
+            return crate::launch::executable_args(&external, &args.iter().map(String::as_str).collect::<Vec<_>>());
+        }
         let mut args = match self {
             Self::Default => vec![],
             Self::Directory(path) => vec![path.as_str()],
@@ -72,6 +86,13 @@ pub fn name_key(s: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::Target;
+
+    #[test]
+    fn external_manager_gets_a_folder_never_select() {
+        assert!(Target::Default.external_args(false).is_empty());
+        assert_eq!(Target::Directory(r"C:\a".into()).external_args(true), [r"C:\a", "--new-window"]);
+        assert_eq!(Target::Select(r"C:\a\b.txt".into()).external_args(false), [r"C:\a"]);
+    }
 
     #[test]
     fn a_real_file_and_directory_are_supported_but_namespaces_stay_in_windows() {
