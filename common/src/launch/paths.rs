@@ -119,8 +119,15 @@ pub(super) fn system_program_with(prog: &str, windows: impl FnOnce() -> String, 
 }
 
 /// cmd.exe runs a batch file; a console file goes through `start`, the shell, which asks UAC for mmc as usual.
+/// cmd puts the value of a variable in place of its `%name%`, so a file with such a name would start another one. Its percent
+/// signs are escaped outside the quotes; `start` takes the name in one pair of quotes only, so there a variable holds the sign.
 pub(super) fn script_line(cmd: &str, file: &str, console_file: bool) -> String {
-    if console_file { format!("\"{cmd}\" /d /c start \"\" \"{file}\"") } else { format!("\"{cmd}\" /d /s /c \"\"{file}\"\"") }
+    match (console_file, file.contains('%')) {
+        (false, _) => format!("\"{cmd}\" /d /s /c \"\"{}\"\"", file.replace('%', "\"^%\"")),
+        (true, false) => format!("\"{cmd}\" /d /c start \"\" \"{file}\""),
+        // /v:on: `!p!` is replaced after the line has been read; a caret and an exclamation mark then need a caret too
+        (true, true) => format!("\"{cmd}\" /d /v:on /c set \"p=%\"&start \"\" \"{}\"", file.replace('^', "^^").replace('!', "^!").replace('%', "!p!")),
+    }
 }
 
 /// The longest command line CreateProcess takes is 32767 UTF-16 units with its closing NUL; this leaves room.

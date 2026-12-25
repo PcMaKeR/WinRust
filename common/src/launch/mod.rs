@@ -298,6 +298,27 @@ mod tests {
     }
 
     #[test]
+    fn a_variable_in_a_script_name_stays_text() {
+        use std::{fs, os::windows::process::CommandExt, process::Command};
+        let dir = std::env::temp_dir().join(format!("winrust percent {}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let cmd = system_program("cmd.exe");
+        let said = |line: &str| {
+            let out = Command::new(&cmd).raw_arg(line_params(line)).env("x", "planted").output().unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        let seen = ["%x% y", "a^b!%x%! & (1)", "100%"].map(|name| {
+            let file = |ext: &str| dir.join(format!("{name}.{ext}")).to_string_lossy().into_owned();
+            fs::write(file("bat").replace("%x%", "planted"), "@echo planted").unwrap();
+            fs::write(file("bat"), "@echo right").unwrap();
+            let shown = said(&script_line(&cmd, &file("msc"), true).replace("start \"\"", "echo")); // what `start` would get
+            (said(&script_line(&cmd, &file("bat"), false)), shown.ends_with(&format!("\\{name}.msc\"")))
+        });
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(seen, [(); 3].map(|_| ("right".to_string(), true)));
+    }
+
+    #[test]
     fn system_programs_come_from_windows_folders() {
         let f = |prog: &str| system_program_with(prog, || r"C:\Windows".into(), || r"C:\Windows\System32".into(), || r"C:\Program Files".into());
         assert_eq!(f("reg"), r"C:\Windows\System32\reg.exe");
