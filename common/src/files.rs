@@ -37,15 +37,25 @@ impl Target {
         let dir = match self {
             Self::Default => None,
             Self::Directory(path) => Some(path.clone()),
-            Self::Select(path) => Path::new(path).parent().map(|d| d.to_string_lossy().into_owned()),
+            // a drive root has no parent: the drive itself; a bare file name has an empty one: no folder at all
+            Self::Select(path) => Path::new(path).parent().or(Some(Path::new(path))).map(|d| d.to_string_lossy().into_owned()).filter(|d| !d.is_empty()),
         };
         dir.into_iter().chain(new_window.then(|| "--new-window".to_string())).collect()
     }
 
-    pub fn launch(&self, executable: &Path, new_window: bool) -> bool {
-        if let Some(external) = crate::external_file_manager() {
+    /// Opens it in the file manager the user put in place of rust-explorer, with the desktop user's normal token.
+    /// False when none is set or it did not start: the caller goes on with rust-explorer.
+    pub fn launch_external(&self, new_window: bool) -> bool {
+        crate::external_file_manager().is_some_and(|exe| {
             let args = self.external_args(new_window);
-            return crate::launch::executable_args(&external, &args.iter().map(String::as_str).collect::<Vec<_>>());
+            unsafe { windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(u32::MAX) }; // its window may come to the front
+            crate::launch::executable_args(&exe, &args.iter().map(String::as_str).collect::<Vec<_>>())
+        })
+    }
+
+    pub fn launch(&self, executable: &Path, new_window: bool) -> bool {
+        if self.launch_external(new_window) {
+            return true;
         }
         let mut args = match self {
             Self::Default => vec![],
@@ -92,6 +102,9 @@ mod tests {
         assert!(Target::Default.external_args(false).is_empty());
         assert_eq!(Target::Directory(r"C:\a".into()).external_args(true), [r"C:\a", "--new-window"]);
         assert_eq!(Target::Select(r"C:\a\b.txt".into()).external_args(false), [r"C:\a"]);
+        assert_eq!(Target::Select(r"C:\b.txt".into()).external_args(false), [r"C:\"]);
+        assert_eq!(Target::Select(r"C:\".into()).external_args(false), [r"C:\"]);
+        assert!(Target::Select("b.txt".into()).external_args(false).is_empty());
     }
 
     #[test]

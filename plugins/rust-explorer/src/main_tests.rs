@@ -36,6 +36,18 @@ mod tests {
     }
 
     #[test]
+    fn another_file_manager_gets_folders_on_disk_only() {
+        use winrust_common::files::Target;
+        let d = std::env::temp_dir();
+        let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        assert_eq!(super::external_target(&d, None), Some(Target::Directory(text(&d))));
+        assert_eq!(super::external_target(&d, Some("a.txt".into())), Some(Target::Select(text(&d.join("a.txt")))));
+        assert_eq!(super::external_target(super::THIS_PC.as_ref(), None), Some(Target::Default));
+        assert_eq!(super::external_target(&std::env::current_exe().unwrap(), None), None); // an archive is a file
+        assert_eq!(super::external_target(r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\phone".as_ref(), None), None);
+    }
+
+    #[test]
     fn a_zip_on_the_command_line_opens_the_archive_itself() {
         let d = std::env::temp_dir().join(format!("rx-startzip-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);

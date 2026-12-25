@@ -97,26 +97,30 @@ pub fn replacement_file_manager() -> Option<PathBuf> {
 /// A file manager the user put in place of rust-explorer for folder windows (`HKCU\Software\rs-shell`, `FileManager`:
 /// the full path of its exe). rust-explorer still draws the desktop; delete the value to go back.
 pub fn external_file_manager() -> Option<PathBuf> {
-    reg::get_text(r"HKCU\Software\rs-shell", "FileManager").map(PathBuf::from).filter(|p| p.is_file())
+    reg::get_text(r"HKCU\Software\rs-shell", "FileManager").map(PathBuf::from).filter(|p| can_manage_folders(p))
 }
 
-/// Sets the external file manager; an empty path puts rust-explorer back.
+/// Not Explorer or our own file manager: both hand a folder back to this setting, in an endless loop.
+fn can_manage_folders(exe: &std::path::Path) -> bool {
+    let named = |name: &str| exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case(name));
+    exe.is_absolute() && exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        && !["explorer.exe", "rust-explorer.exe", "rs-files.exe"].iter().any(|n| named(n)) && exe.is_file()
+}
+
+/// Sets the external file manager; an empty path puts rust-explorer back. False when `exe` cannot be one or was not saved.
 pub fn set_external_file_manager(exe: &str) -> bool {
     const KEY: &str = r"HKCU\Software\rs-shell";
-    if exe.is_empty() { reg::delete_value(KEY, "FileManager") } else { reg::set_text(KEY, "FileManager", exe) }
+    if exe.is_empty() { reg::delete_value(KEY, "FileManager") } else { can_manage_folders(exe.as_ref()) && reg::set_text(KEY, "FileManager", exe) }
 }
 
 /// "Show in folder": opens `path`'s folder with the file selected in the installed rust-explorer, else in Windows Explorer.
 pub fn reveal(path: &str) {
-    use std::{os::windows::process::CommandExt, process::Command};
-    if external_file_manager().is_some() {
-        files::Target::Select(path.to_string()).launch(std::path::Path::new(""), false);
+    if files::Target::Select(path.to_string()).launch_external(false) {
         return;
     }
-    let _ = match file_manager() {
-        Some(rx) => Command::new(rx).raw_arg(format!("/select,\"{path}\"")).spawn(),
-        None => Command::new(launch::system_program("explorer.exe")).raw_arg(format!("/select,\"{path}\"")).spawn(),
-    };
+    // with the desktop user's normal token: the bar runs elevated, a folder window must not
+    let exe = file_manager().unwrap_or_else(|| launch::system_program("explorer.exe").into());
+    launch::executable_cmdline(&exe, &format!("/select,\"{path}\""));
 }
 
 pub const THIS_PC: &str = "shell:MyComputerFolder";
@@ -128,10 +132,8 @@ pub fn is_this_pc_address(address: &str) -> bool {
 
 /// Open the supported This PC address in the active replacement; leave other addresses alone.
 pub fn open_this_pc(address: &str) -> bool {
-    is_this_pc_address(address) && replacement_file_manager().is_some_and(|exe| match external_file_manager() {
-        Some(external) => launch::executable_args(&external, &[]),
-        None => launch::executable_args(&exe, &[THIS_PC]),
-    })
+    is_this_pc_address(address)
+        && replacement_file_manager().is_some_and(|exe| files::Target::Default.launch_external(false) || launch::executable_args(&exe, &[THIS_PC]))
 }
 
 /// The Windows build number (19045 = Windows 10 22H2, 22000 and up = Windows 11), read once. 0 if the registry will not say.
@@ -391,6 +393,21 @@ mod tests {
         assert_eq!(super::settings::rust_explorer_exe(), real_pf_path.join(r"rust-explorer\rust-explorer.exe"));
         #[cfg(feature = "apps")]
         assert_eq!(super::apps::start_menu_bases(), vec![real_pd_path]);
+    }
+
+    #[test]
+    fn only_another_program_on_disk_can_manage_folders() {
+        let dir = std::env::temp_dir().join(format!("winrust-file-manager-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("folder.exe")).unwrap();
+        let seen = ["Arke.EXE", "explorer.exe", "Rust-Explorer.exe", "rs-files.exe", "arke.bat"].map(|name| {
+            std::fs::write(dir.join(name), "").unwrap();
+            super::can_manage_folders(&dir.join(name))
+        });
+        let folder = super::can_manage_folders(&dir.join("folder.exe"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(seen, [true, false, false, false, false]);
+        assert!(!folder && !super::can_manage_folders(&dir.join("Arke.EXE"))); // a folder; a program that is gone
+        assert!(!super::can_manage_folders("cmd.exe".as_ref())); // no full path
     }
 
     #[test]

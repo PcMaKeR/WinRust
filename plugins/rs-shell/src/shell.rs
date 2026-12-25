@@ -167,6 +167,7 @@ pub(crate) fn hotkey_loop() {
         while winrust_common::msg::next(&mut m) {
             match (m.message == WM_HOTKEY).then_some(m.wParam) {
                 Some(1) => winrust_common::desktop::toggle_shortcut(), // primary-only when the user opted in
+                Some(2) if winrust_common::files::Target::Default.launch_external(false) => {}
                 Some(2) => { let fm = dir().join("rust-explorer.exe"); let _ = quiet(if fm.exists() { fm } else { "explorer.exe".into() }).spawn(); }
                 _ => { TranslateMessage(&m); DispatchMessageW(&m); }
             }

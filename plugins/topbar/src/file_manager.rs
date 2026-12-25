@@ -18,6 +18,11 @@ pub(super) fn set_replacement(exe: Option<PathBuf>) {
     *INSTALLED.write().unwrap_or_else(|e| e.into_inner()) = exe;
 }
 
+/// What the file manager's pin is called: the program set in place of ours goes by its own name.
+pub(super) unsafe fn name() -> String {
+    i18n::external_file_manager().map_or_else(|| NAME.into(), |exe| mac::app_name(&exe.to_string_lossy()))
+}
+
 fn default_rust_link(exe: &str, installed: &std::path::Path) -> bool {
     let key = |p: &str| p.replace('/', "\\").to_lowercase();
     let exe = key(exe);

@@ -165,12 +165,19 @@ mod tests {
 
     #[test]
     fn shell_and_file_manager_roots_skip_descendant_sweep() {
-        assert!(!may_sweep_descendants(r"c:\windows\explorer.exe", false));
-        assert!(!may_sweep_descendants(r"c:\program files\winrust\rust-explorer.exe", false));
-        assert!(!may_sweep_descendants(r"c:\custom\shell.exe", true));
-        assert!(may_sweep_descendants(r"c:\program files\google\chrome\application\chrome.exe", false));
-        assert!(may_sweep_descendants(r"c:\windows\system32\notepad.exe", false));
-        assert!(may_sweep_descendants(r"c:\users\dev\appdata\local\programs\microsoft vs code\code.exe", false));
+        assert!(!may_sweep_descendants(r"c:\windows\explorer.exe", false, None));
+        assert!(!may_sweep_descendants(r"c:\program files\winrust\rust-explorer.exe", false, None));
+        assert!(!may_sweep_descendants(r"c:\custom\shell.exe", true, None));
+        assert!(may_sweep_descendants(r"c:\program files\google\chrome\application\chrome.exe", false, None));
+        assert!(may_sweep_descendants(r"c:\windows\system32\notepad.exe", false, None));
+        assert!(may_sweep_descendants(r"c:\users\dev\appdata\local\programs\microsoft vs code\code.exe", false, None));
+        // the file manager set in place of ours: what was opened from it is not part of it
+        let arke = Some(std::path::Path::new(r"C:\Program Files\Arke\Arke.exe"));
+        assert!(may_sweep_descendants(r"c:\program files\arke\arke.exe", false, None));
+        assert!(!may_sweep_descendants(r"c:\program files\arke\arke.exe", false, arke));
+        assert!(!may_sweep_descendants(r"d:\apps\arke\2.1\arke.exe", false, arke));
+        assert!(!may_sweep_descendants(r"c:\windows\explorer.exe", false, arke));
+        assert!(may_sweep_descendants(r"c:\windows\system32\notepad.exe", false, arke));
     }
 
     #[test]

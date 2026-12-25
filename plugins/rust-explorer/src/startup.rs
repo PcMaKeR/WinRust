@@ -99,6 +99,21 @@ pub(super) fn parse_tab(s: &str) -> Option<(PathBuf, Option<String>)> {
     (!dir.is_empty()).then(|| (dir.into(), (!name.is_empty()).then(|| name.to_string())))
 }
 
+/// Another file manager is set for folder windows: hands this start's folder to it. False = it opens here.
+pub(super) fn give_to_external() -> bool {
+    if env::args().len() < 2 || winrust_common::external_file_manager().is_none() { return false; } // no address: WinRust Explorer itself was started
+    let (dir, name) = window_target();
+    external_target(&dir, name).is_some_and(|t| t.launch_external(false))
+}
+
+/// What another file manager can show: This PC or a folder on disk, not a phone or an archive.
+pub(super) fn external_target(dir: &Path, name: Option<String>) -> Option<winrust_common::files::Target> {
+    use winrust_common::files::Target;
+    if this_pc(dir) { return Some(Target::Default); }
+    let text = |p: &Path| p.to_string_lossy().into_owned();
+    (dir.is_absolute() && dir.is_dir()).then(|| name.map_or_else(|| Target::Directory(text(dir)), |n| Target::Select(text(&dir.join(n)))))
+}
+
 /// Hands this start's folder to the open window as a new tab; false = there is none, or it does not answer.
 pub(super) fn give_to_open_window() -> bool {
     use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;

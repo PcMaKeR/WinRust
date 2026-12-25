@@ -41,6 +41,19 @@ pub(super) fn pin_of_other_exe(target: &str, args: &str, aumid: &str, exe: &str,
     !exe.is_empty() && unversioned(target) == unversioned(exe)
 }
 
+/// The pin a window of `exe` (with AppUserModelID `id`) belongs to. Pins of one exe (two browser profiles, #132) tell their
+/// windows apart by AppUserModelID; a pin without one stands for a single web app, never for all of them (#508). `external`,
+/// the file manager set in place of ours, uses the file manager's pin when it has none of its own.
+pub(super) fn pin_of(p: &[Pin], exe: &str, id: &str, external: Option<&str>, claimed: &mut Vec<(usize, String)>) -> Option<usize> {
+    let mine: Vec<usize> = (0..p.len()).filter(|&i| !p[i].file_manager && !p[i].target.is_empty() && p[i].target == exe).collect();
+    if mine.is_empty() {
+        return (0..p.len()).find(|&i| !p[i].file_manager && pin_of_other_exe(&p[i].target, &p[i].args, &p[i].aumid, exe, id))
+            .or_else(|| p.iter().position(|p| p.file_manager && external == Some(exe)));
+    }
+    let keys: Vec<pinmatch::PinKey> = mine.iter().map(|&i| (i, p[i].aumid.as_str())).collect();
+    pinmatch::pick_pin(&keys, claimed, id)
+}
+
 pub(super) fn pin_dir() -> PathBuf {
     appdata_file(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar")
 }
@@ -261,6 +274,20 @@ mod tests {
         assert!(!inside(r"c:\users\özge\appdata\roaming\user pinned\taskbar\..\..\discord.lnk"));
         assert!(!inside(r"c:\users\özge\appdata\roaming\user pinned\taskbar\sub\discord.lnk"));
         assert!(!inside("discord.lnk"));
+    }
+
+    #[test]
+    fn another_file_manager_uses_our_pin_until_it_has_its_own() {
+        let pin = |target: &str, file_manager| Pin { lnk: vec![], target: target.into(), args: String::new(), aumid: String::new(), icon: null_mut(), file_manager };
+        let (ours, arke, edge) = (r"c:\program files\rust-explorer\rust-explorer.exe", r"c:\program files\arke\arke.exe", r"c:\edge\msedge.exe");
+        let of = |pins: &[Pin], exe: &str, external| pin_of(pins, exe, "", external, &mut vec![]);
+        let mut pins = vec![pin(edge, false), pin(ours, true)];
+        assert_eq!(of(&pins, arke, Some(arke)), Some(1));
+        assert_eq!(of(&pins, arke, None), None); // only one app among others
+        assert_eq!(of(&pins, r"c:\windows\notepad.exe", Some(arke)), None);
+        assert_eq!(of(&pins, edge, Some(arke)), Some(0));
+        pins.push(pin(arke, false));
+        assert_eq!(of(&pins, arke, Some(arke)), Some(2));
     }
 
     #[test]

@@ -86,6 +86,7 @@ fn build_buttons(wins: Vec<HWND>) -> Vec<Btn> {
     let mut claimed: Vec<(usize, String)> = Vec::new();
     let explorer = file_explorer_exe();
     let explorer_pinned = !active && PINS.with_borrow(|p| p.iter().any(|p| p.target == explorer));
+    let external = i18n::external_file_manager().map(|e| e.to_string_lossy().to_lowercase()); // as `exe_of` gives it
     for w in ordered {
         let exe = unsafe { exe_of(w) };
         if active && unsafe { file_manager::window(w, &exe) } {
@@ -97,22 +98,13 @@ fn build_buttons(wins: Vec<HWND>) -> Vec<Btn> {
             continue;
         }
         let exe = as_pinned_exe(&exe, &explorer, explorer_pinned);
-        // pins of one exe (two browser profiles, #132) tell their windows apart by AppUserModelID; a pin without one
-        // stands for a single web app, never for all of them (#508)
-        let pin = PINS.with_borrow(|p| {
-            let mine: Vec<usize> = (0..p.len()).filter(|&i| !p[i].file_manager && !p[i].target.is_empty() && p[i].target == exe).collect();
-            let id = unsafe { win_meta(w).0 };
-            if mine.is_empty() {
-                return (0..p.len()).find(|&i| !p[i].file_manager && pin_of_other_exe(&p[i].target, &p[i].args, &p[i].aumid, &exe, &id));
-            }
-            let keys: Vec<pinmatch::PinKey> = mine.iter().map(|&i| (i, p[i].aumid.as_str())).collect();
-            pinmatch::pick_pin(&keys, &mut claimed, &id)
-        });
+        let id = unsafe { win_meta(w).0 };
+        let pin = PINS.with_borrow(|p| pin_of(p, &exe, &id, external.as_deref(), &mut claimed));
         match pin {
             Some(i) if !split || btns[1 + i].wins.is_empty() => {
                 btns[1 + i].wins.push(w);
                 if win7() && !split {
-                    btns[1 + i].title = unsafe { win7_label(btns[1 + i].pin, w) }; // the app's name, not one window's title
+                    btns[1 + i].title = unsafe { win7_label(btns[1 + i].pin.filter(|_| Some(i) != manager), w) }; // the app's name, not one window's title
                 } else if split {
                     btns[1 + i].title = unsafe { win_title(w) };
                 }

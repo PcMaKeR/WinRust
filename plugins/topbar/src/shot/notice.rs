@@ -192,6 +192,9 @@ pub(crate) unsafe fn notice_btn(bar: HWND, b: NoticeBtn) {
     match b {
         NoticeBtn::Folder => {
             let Some(file) = notice_sel_path() else { return };
+            if i18n::files::Target::Select(file.to_string_lossy().into_owned()).launch_external(false) {
+                return;
+            }
             // explorer.exe /select: the folder opens with the new picture highlighted; folder windows are hosted
             // by the user's own shell, so the bar's elevation does not spread to them
             AllowSetForegroundWindow(u32::MAX); // ASFW_ANY

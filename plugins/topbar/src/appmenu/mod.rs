@@ -94,12 +94,13 @@ pub(super) unsafe fn app_menu_on(hwnd: HWND, h: i32, on: Option<(i32, HWND, bool
         Some((wstr_of(&x.lnk), x.icon, x.file_manager, !x.target.is_empty(), winrust_common::launch::is_program(&x.target), package, fly::Launcher::terminal_pin(x)))
     })).unwrap_or_default();
     let manager = file_manager::replacement().filter(|_| manager_pin || (pin.is_none() && wins.first().is_some_and(|&w| file_manager::window(w, &exe))));
-    let launch = if let Some(rx) = &manager { rx.to_string_lossy().into_owned() } else if lnk.is_empty() { exe.clone() } else { lnk.clone() };
+    let external = i18n::external_file_manager().filter(|_| manager_pin); // the pin stands for it, the button of a rust-explorer window does not
+    let launch = if let Some(rx) = &manager { external.as_ref().unwrap_or(rx).to_string_lossy().into_owned() } else if lnk.is_empty() { exe.clone() } else { lnk.clone() };
     let stem = std::path::Path::new(&launch).file_stem().unwrap_or_default().to_string_lossy().to_string();
     // a window that names its own app (one exe with several tools, such as wintools) shows that name, not the exe's
     let own_name = wins.first().map(|&w| unsafe { win_relaunch_name(w) }).unwrap_or_default();
     let name: String = if manager.is_some() {
-        file_manager::NAME.into()
+        if external.is_some() { file_manager::name() } else { file_manager::NAME.into() }
     } else if !own_name.is_empty() {
         own_name
     } else {

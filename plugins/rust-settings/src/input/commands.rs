@@ -129,11 +129,9 @@ pub(crate) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                     }
                     Cmd::DefaultApps(app, _) => default_apps::open(hwnd, &app),
                     Cmd::FileManager(reset) => {
-                        let picked = if reset { Some(String::new()) } else { sys::pick_file(hwnd, &format!("{}\0*.exe", t!("Программы", "Programs", tr: "Programlar"))) };
-                        if let Some(exe) = picked {
-                            winrust_common::set_external_file_manager(&exe);
-                            APP.with_borrow_mut(|a| a.pages = pages()); // the row shows the new choice
-                            refresh_page(hwnd);
+                        let picked = if reset { Some(String::new()) } else { sys::pick_file(hwnd, &format!("{}\0*.exe", t!("Программы", "Programs", ja: "プログラム", pt: "Programas", zh: "程序", es: "Programas", de: "Programme", fr: "Programmes", tr: "Programlar", tw: "程式", ko: "프로그램", uk: "Програми"))) };
+                        if picked.is_some_and(|exe| !winrust_common::set_external_file_manager(&exe)) {
+                            say(t!("Не удалось", "Failed", ja: "失敗", pt: "Falhou", zh: "失败", es: "Falló", de: "Fehlgeschlagen", fr: "Échec", tr: "Başarısız", tw: "失敗", ko: "실패", uk: "Не вдалося").into());
                         }
                     }
                     Cmd::OpenShortcuts(tool) => {

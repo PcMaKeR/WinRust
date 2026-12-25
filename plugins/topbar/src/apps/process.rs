@@ -2,10 +2,11 @@ use super::*;
 
 /// Icon of a running window for its bar button: its exe's icon at the exact size (cached), else what the window reports.
 /// Whether "End process" may sweep same-image instances and descendant processes for a root process.
-/// Shell (`GetShellWindow()`), File Explorer, and Rust Explorer launch unrelated user apps, so only
-/// the window's own process should be ended for them.
-pub(super) fn may_sweep_descendants(image: &str, is_shell: bool) -> bool {
-    !is_shell && !image.ends_with(r"\explorer.exe") && !image.ends_with(r"\rust-explorer.exe")
+/// Shell (`GetShellWindow()`), File Explorer, Rust Explorer and the file manager set in its place (`external`) launch unrelated
+/// user apps, so only the window's own process should be ended for them. All by file name: `external` may be set through a junction.
+pub(super) fn may_sweep_descendants(image: &str, is_shell: bool, external: Option<&std::path::Path>) -> bool {
+    let external = external.and_then(|e| e.file_name()).map(|n| format!(r"\{}", n.to_string_lossy().to_lowercase()));
+    !is_shell && !image.ends_with(r"\explorer.exe") && !image.ends_with(r"\rust-explorer.exe") && !external.is_some_and(|n| image.ends_with(&n))
 }
 
 /// Every process of the app these windows belong to, the windows' own first. "End process" ended only the process
@@ -14,7 +15,7 @@ pub(super) fn may_sweep_descendants(image: &str, is_shell: bool) -> bool {
 /// keeps helpers and a tray process going, and some start again from a helper that was left.
 /// So: the app behind a Store frame instead of the frame host; everything those processes started; and every other
 /// process of the same program file in this session. Programs that belong to Windows get no same-image sweep, and
-/// the shell (`GetShellWindow()` / `explorer.exe`) and `rust-explorer.exe` get neither same-image nor descendant sweeps.
+/// the shell (`GetShellWindow()` / `explorer.exe`) and the file managers get neither same-image nor descendant sweeps.
 ///
 /// Returns per-root descendant-sweep flags (length = number of window-owning roots) and the process list.
 unsafe fn app_processes(wins: &[HWND]) -> (Vec<bool>, Vec<u32>) {
@@ -82,10 +83,11 @@ unsafe fn app_processes(wins: &[HWND]) -> (Vec<bool>, Vec<u32>) {
         GetWindowThreadProcessId(shell_hwnd, &mut shell_pid);
     }
     let root_images: Vec<String> = roots.iter().map(|&p| image(p)).collect();
+    let external = i18n::external_file_manager();
     let root_sweep: Vec<bool> = roots
         .iter()
         .zip(&root_images)
-        .map(|(&p, img)| may_sweep_descendants(img, shell_pid != 0 && p == shell_pid))
+        .map(|(&p, img)| may_sweep_descendants(img, shell_pid != 0 && p == shell_pid, external.as_deref()))
         .collect();
     let mut out = roots.clone();
     // Only sweep same-image and descendant processes for roots allowed to sweep (never the shell or file managers).

@@ -106,11 +106,11 @@ pub(super) fn rows() -> Vec<Row> {
     let external = winrust_common::external_file_manager();
     let manager = external.as_ref().and_then(|p| p.file_name()).map_or("rust-explorer".to_string(), |n| n.to_string_lossy().into_owned());
     let mut rows = vec![
-        Row::Header(t!("Окна папок", "Folder windows", tr: "Klasör pencereleri").into()),
-        Row::Item(t!("Файловый менеджер", "File manager", tr: "Dosya yöneticisi").into(), manager, Cmd::FileManager(false)),
+        Row::Header(t!("Окна папок", "Folder windows", ja: "フォルダー ウィンドウ", pt: "Janelas de pastas", zh: "文件夹窗口", es: "Ventanas de carpetas", de: "Ordnerfenster", fr: "Fenêtres de dossiers", tr: "Klasör pencereleri", tw: "資料夾視窗", ko: "폴더 창", uk: "Вікна папок").into()),
+        Row::Item(t!("Файловый менеджер", "File manager", ja: "ファイル マネージャー", pt: "Gerenciador de arquivos", zh: "文件管理器", es: "Administrador de archivos", de: "Dateimanager", fr: "Gestionnaire de fichiers", tr: "Dosya yöneticisi", tw: "檔案管理員", ko: "파일 관리자", uk: "Файловий менеджер").into(), manager, Cmd::FileManager(false)),
     ];
     if external.is_some() {
-        rows.push(Row::Item(t!("Вернуть rust-explorer", "Use rust-explorer again", tr: "rust-explorer'a geri dön").into(), String::new(), Cmd::FileManager(true)));
+        rows.push(Row::Item(t!("Вернуть rust-explorer", "Use rust-explorer again", ja: "rust-explorer に戻す", pt: "Voltar ao rust-explorer", zh: "恢复使用 rust-explorer", es: "Volver a rust-explorer", de: "Wieder rust-explorer verwenden", fr: "Revenir à rust-explorer", tr: "rust-explorer'a geri dön", tw: "改回使用 rust-explorer", ko: "rust-explorer로 되돌리기", uk: "Повернути rust-explorer").into(), String::new(), Cmd::FileManager(true)));
     }
     rows.extend([
         Row::Header(t!("Нажмите на строку приложения WinRust, чтобы открыть её в параметрах Windows.", "Click a WinRust app row to open it in Windows Settings.", ja: "WinRust アプリの行をクリックすると Windows の設定で開きます。", pt: "Clique em uma linha de aplicativo WinRust para abri-la nas Configurações do Windows.", zh: "点击 WinRust 应用行可在 Windows 设置中打开。", es: "Haz clic en una fila de aplicación WinRust para abrirla en Configuración de Windows.", de: "Klicke auf eine Zeile einer WinRust-App, um sie in den Windows-Einstellungen zu öffnen.", fr: "Cliquez sur une application WinRust pour l’ouvrir dans les paramètres Windows.", tr: "Bir WinRust uygulama satırına tıklayarak Windows Ayarları'nda aç.", tw: "按一下 WinRust 應用程式列即可在 Windows 設定中開啟。", ko: "WinRust 앱 행을 클릭하면 Windows 설정에서 열립니다.", uk: "Натисніть на рядок програми WinRust, щоб відкрити її в параметрах Windows.").into()),
