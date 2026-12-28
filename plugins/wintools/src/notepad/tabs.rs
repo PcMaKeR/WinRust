@@ -3,7 +3,7 @@ use super::conflict::{Choice, compare_view, external_choice, read_only_view, rel
 use super::session::{clear_session, enabled as session_enabled, persist_session, schedule_save};
 use super::state::*;
 #[cfg(test)]
-use super::close_tests::{info, msg_box, save_file};
+use super::close_tests::{info, save_file};
 use crate::{gui::*, richedit::*};
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::{Graphics::Gdi::InvalidateRect, UI::Shell::SetWindowSubclass};
@@ -49,7 +49,7 @@ pub(super) fn may_discard() -> bool {
         return true;
     }
     let ask = tf!("Сохранить изменения в «{}»?", "Save changes to '{}'?", ar: "حفظ التغييرات في '{}'؟", ja: "「{}」への変更を保存しますか?", pt: "Salvar alterações em '{}'?", zh: "是否保存对「{}」的更改？", cs: "Uložit změny v „{}“?", ko: "'{}'의 변경 내용을 저장할까요?", tw: "要儲存對「{}」所做的變更嗎？", uk: "Зберегти зміни в «{}»?", es: "¿Guardar los cambios en «{}»?", fr: "Enregistrer les modifications de « {} » ?", de: "Änderungen an „{}“ speichern?", tr: "\"{}\" değişiklikleri kaydedilsin mi?", pl: "Zapisać zmiany w „{}”?", name(&doc()));
-    match msg_box(main_h(), &ask, MB_YESNOCANCEL | MB_ICONQUESTION) {
+    match super::win11::ask_save(&ask, &name(&doc())) {
         IDYES => save(false),
         IDNO => true,
         _ => false,
