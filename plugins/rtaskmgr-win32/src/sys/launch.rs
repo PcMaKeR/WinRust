@@ -154,11 +154,12 @@ pub fn run_task(cmd: &str) -> bool {
     if cmd.is_empty() {
         return false;
     }
+    let quoted = &quote_program(cmd);
     unsafe {
         let mut si: STARTUPINFOW = std::mem::zeroed();
         si.cb = size_of::<STARTUPINFOW>() as u32;
         let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
-        let mut line = wide(cmd);
+        let mut line = wide(quoted);
         let ok = CreateProcessW(std::ptr::null(), line.as_mut_ptr(), null_mut(), null_mut(), 0, 0, null_mut(), null_mut(), &mut si, &mut pi) != 0;
         if ok {
             CloseHandle(pi.hProcess);
@@ -167,7 +168,7 @@ pub fn run_task(cmd: &str) -> bool {
         }
         // ERROR_ELEVATION_REQUIRED: ask once, never retry a cancelled prompt.
         if GetLastError() == 740 {
-            let (file, args) = elevation_args(cmd);
+            let Some((file, args)) = elevation_args(quoted) else { return false };
             let (verb, file, args) = (wide("runas"), wide(file), wide(args));
             return winapi::um::shellapi::ShellExecuteW(null_mut(), verb.as_ptr(), file.as_ptr(), args.as_ptr(), std::ptr::null(), 1) as usize > 32;
         }
@@ -176,25 +177,47 @@ pub fn run_task(cmd: &str) -> bool {
             winapi::um::shellapi::ShellExecuteW(null_mut(), op.as_ptr(), file.as_ptr(), args.as_ptr(), std::ptr::null(), 1) as usize > 32
         };
         // "chrome https://…": only the shell knows where such a program is (App Paths), and it wants its arguments apart
-        open(cmd, "") || split_args(cmd).is_some_and(|(file, args)| open(file, args))
+        open(cmd, "") || split_args(quoted).is_some_and(|(file, args)| open(file, args))
     }
 }
 
-/// The program and its arguments, when there are any.
-fn elevation_args(cmd: &str) -> (&str, &str) {
+/// The line with its program in quotes: the longest name that is a file. Without them Windows reads "D:\My Tools\setup.exe /S"
+/// from its first space on and starts D:\My.exe when there is one.
+fn quote_program(cmd: &str) -> String {
+    let ends = std::iter::once(cmd.len()).chain(cmd.rmatch_indices(char::is_whitespace).map(|(i, _)| i));
+    let file = ends.map(|i| cmd[..i].trim_end()).find(|file| std::path::Path::new(file).is_file());
+    file.map_or_else(|| cmd.into(), |file| format!("\"{file}\"{}", &cmd[file.len()..]))
+}
+
+/// The program and its arguments, when there are any. None: a path cut at a space, which can name another program (D:\My.cmd).
+fn elevation_args(cmd: &str) -> Option<(&str, &str)> {
     if let Some(rest) = cmd.strip_prefix('"')
         && let Some((file, args)) = rest.split_once('"') {
-        return (file, args.trim_start());
+        return Some((file, args.trim_start()));
     }
-    if std::path::Path::new(cmd).is_file() { return (cmd, ""); }
-    cmd.split_once(char::is_whitespace).map_or((cmd, ""), |(file, args)| (file, args.trim_start()))
+    let Some((file, args)) = cmd.split_once(char::is_whitespace) else { return Some((cmd, "")) };
+    (!file.contains(['\\', '/', ':'])).then(|| (file, args.trim_start()))
 }
 
 #[test]
 fn elevation_preserves_quoted_paths_and_arguments() {
-    assert_eq!(elevation_args(r#""C:\My Apps\setup.exe""#), (r"C:\My Apps\setup.exe", ""));
-    assert_eq!(elevation_args(r#""C:\My Apps\setup.exe" /x "a b""#), (r"C:\My Apps\setup.exe", r#"/x "a b""#));
-    assert_eq!(elevation_args("setup.exe /q"), ("setup.exe", "/q"));
+    assert_eq!(elevation_args(r#""C:\My Apps\setup.exe""#), Some((r"C:\My Apps\setup.exe", "")));
+    assert_eq!(elevation_args(r#""C:\My Apps\setup.exe" /x "a b""#), Some((r"C:\My Apps\setup.exe", r#"/x "a b""#)));
+    assert_eq!(elevation_args("setup.exe /q"), Some(("setup.exe", "/q")));
+    assert_eq!(elevation_args(r"regedit /s D:\a.reg"), Some(("regedit", r"/s D:\a.reg")));
+}
+
+#[test]
+fn a_path_without_quotes_is_not_cut_at_its_first_space() {
+    let dir = std::env::temp_dir().join(format!("rtaskmgr-run-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("My Tools")).unwrap();
+    for f in ["My.cmd", r"My Tools\setup.exe"] { std::fs::write(dir.join(f), "").unwrap(); }
+    let (setup, missing) = (format!(r"{}\My Tools\setup.exe", dir.display()), format!(r"{}\My Tools\missing.exe /S", dir.display()));
+    assert_eq!(elevation_args(&quote_program(&setup)), Some((&*setup, "")));
+    assert_eq!(elevation_args(&quote_program(&format!("{setup}  /S a b"))), Some((&*setup, "/S a b")));
+    assert_eq!(elevation_args(&quote_program(&missing)), None);
+    assert_eq!(quote_program(&format!("\"{setup}\" /S")), format!("\"{setup}\" /S"));
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 fn split_args(cmd: &str) -> Option<(&str, &str)> {

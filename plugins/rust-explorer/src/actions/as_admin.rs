@@ -15,9 +15,11 @@ fn create_with(path: &Path, folder: bool, fill: &mut impl FnMut(&mut fs::File) -
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_nanos());
     let temp = env::temp_dir().join(format!("winrust-new-{}-{}-{stamp}", std::process::id(), N.fetch_add(1, Relaxed)));
     let staged = temp.join(path.file_name().unwrap_or_default());
-    let made = fs::create_dir(&temp).and_then(|()| if folder { fs::create_dir(&staged) } else { fs::File::create_new(&staged).and_then(|mut f| fill(&mut f)) });
-    let result = match made {
-        Ok(()) => match copy(&staged, path) {
+    // The file stays open until the copy is over, so that no other program can change what goes there with administrator rights.
+    // shortcut: a program can still put files into a new folder before it is copied; IFileOperation::NewItem would need no copy.
+    let made = fs::create_dir(&temp).and_then(|()| if folder { fs::create_dir(&staged).map(|()| None) } else { exact::File::create_new(&staged).and_then(|mut f| fill(&mut f).map(|()| Some(f))) });
+    let result = match &made {
+        Ok(_) => match copy(&staged, path) {
             // "Skip" in the shell's box counts as done there, with nothing made
             sh::Outcome::Done => Ok(fs::symlink_metadata(path).is_ok()),
             sh::Outcome::Cancelled => Ok(false),
@@ -25,6 +27,7 @@ fn create_with(path: &Path, folder: bool, fill: &mut impl FnMut(&mut fs::File) -
         },
         Err(e) => Err(e.to_string()),
     };
+    drop(made);
     let _ = fs::remove_dir_all(&temp);
     result
 }
@@ -36,6 +39,7 @@ mod tests {
 
     #[test]
     fn an_item_is_staged_copied_and_cleaned_up() {
+        sh::init();
         let d = env::temp_dir().join(format!("rx-as-admin-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir(&d).unwrap();
@@ -44,8 +48,8 @@ mod tests {
         let made = create_with(&file, false, &mut |f| f.write_all(b"template"), |from, to| {
             staged = from.to_path_buf();
             assert_eq!(from.file_name(), to.file_name());
-            fs::copy(from, to).unwrap();
-            sh::Outcome::Done
+            assert!(fs::write(from, "changed").is_err() && fs::remove_file(from).is_err() && fs::rename(from.parent().unwrap(), d.join("moved")).is_err());
+            sh::copy_as(std::ptr::null_mut(), from, to)
         });
         assert_eq!((made, fs::read(&file).unwrap().as_slice()), (Ok(true), b"template".as_slice()));
         assert!(!staged.parent().unwrap().exists());
