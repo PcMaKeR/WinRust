@@ -32,7 +32,7 @@ mod whole;
 pub use options::own_style;
 pub(super) use commands::{command, keys};
 pub(super) use find_card::{focus_text, open as find_card};
-pub(super) use handover::to_running;
+pub(super) use handover::{notepads, to_running};
 pub(super) use keep::{clear, clear_all, close_waited, given_away, saves_in, take_left};
 #[cfg(test)]
 pub(super) use whole::messages;

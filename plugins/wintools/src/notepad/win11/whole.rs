@@ -4,6 +4,7 @@ use super::super::{close_tests::{ANSWER, PROMPTS, SESSION}, run, state::*, tabs:
 use super::plain;
 use crate::gui::*;
 use std::{cell::RefCell, fs, path::{Path, PathBuf}, sync::mpsc::{Sender, channel}, thread::{JoinHandle, sleep, spawn}, time::Duration};
+use windows_sys::Win32::{System::Threading::GetCurrentThreadId, UI::Input::Ime::ImmDisableIME};
 
 const JOB: u32 = WM_APP + 99;
 type Job = Box<dyn FnOnce() + Send>;
@@ -29,6 +30,7 @@ pub struct Dir(pub PathBuf);
 impl Dir {
     pub fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("wr-keep-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir); // of a run that failed
         fs::create_dir(&dir).unwrap();
         Self(dir)
     }
@@ -43,6 +45,7 @@ impl Dir {
     pub fn start_with(&self, file: Option<PathBuf>) -> Notepad {
         let (session, (tell, told)) = (self.0.join("session"), channel());
         let thread = spawn(move || {
+            unsafe { ImmDisableIME(GetCurrentThreadId()) }; // or each focus waits 2 s once the first of these threads has ended
             SESSION.set(Some(session));
             READY.set(Some(tell));
             run(file);

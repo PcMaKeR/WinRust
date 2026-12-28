@@ -156,16 +156,9 @@ pub(super) fn toggle_restore_session() {
         next
     };
     on_session_sync(next); // win11: every window saves, so the others hear of it too
-    let class = w("wintools-notepad");
-    let me = main_h();
-    let mut prev: HWND = std::ptr::null_mut();
-    loop {
-        prev = unsafe { FindWindowExW(std::ptr::null_mut(), prev, class.as_ptr(), std::ptr::null()) };
-        if prev.is_null() {
-            break;
-        }
-        if prev != me {
-            unsafe { PostMessageW(prev, WM_SESSION_SYNC, usize::from(next), 0) };
+    for h in super::win11::notepads() {
+        if h != main_h() {
+            unsafe { PostMessageW(h, WM_SESSION_SYNC, usize::from(next), 0) };
         }
     }
 }

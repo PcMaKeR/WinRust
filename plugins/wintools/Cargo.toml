@@ -11,6 +11,9 @@ windows-sys = { version = "0.61.2", features = ["Win32_Devices_DeviceAndDriverIn
 # COM for the player (MFPlay) and for what Notepad tells a screen reader (win11: System_Ole, UI_Accessibility)
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Variant", "Win32_Graphics_Gdi", "Win32_UI_Accessibility", "Win32_UI_Shell_PropertiesSystem"] }
 
+[dev-dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_UI_Input_Ime"] } # win11
+
 [build-dependencies]
 embed-resource = "3"
 

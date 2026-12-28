@@ -159,7 +159,7 @@ pub fn given_away() -> bool {
     }
     let (Some(session), Some(n)) = (session_dir(), own()) else { return false };
     let mut unsure = false;
-    for h in notepads().collect::<Vec<_>>() {
+    for h in notepads() {
         let wp = n | usize::from(proc::elevated()) << 16 | (unsafe { GetTickCount() } as usize) << 32;
         let mut said = 0;
         let told = h == main_h() || unsafe { SendMessageTimeoutW(h, TAKE, wp, dir_hash(&session) as isize, SMTO_ABORTIFHUNG, 2000, &mut said) } != 0;

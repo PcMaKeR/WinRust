@@ -2,7 +2,7 @@
 use super::super::{state::*, tabs::{WM_SHOW_ME, open}};
 use super::{keep::WAITED, options, tab_proc};
 use crate::gui::*;
-use std::{cell::RefCell, ffi::OsString, os::windows::ffi::{OsStrExt, OsStringExt}, path::{Path, PathBuf}, ptr::{null, null_mut}};
+use std::{cell::RefCell, ffi::OsString, os::windows::ffi::{OsStrExt, OsStringExt}, path::{Path, PathBuf}};
 use windows_sys::Win32::{Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute}, System::{DataExchange::COPYDATASTRUCT, SystemInformation::GetTickCount, Threading::GetCurrentThreadId}};
 use winrust_common::proc;
 
@@ -13,11 +13,19 @@ pub const OPEN: u32 = WM_APP + 60; // posted to ourselves
 
 thread_local!(static WAITING: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) });
 
-/// The Notepad windows of this desktop, the front one first.
-pub fn notepads() -> impl Iterator<Item = HWND> {
-    let class = w("wintools-notepad");
-    let next = move |h: HWND| Some(unsafe { FindWindowExW(null_mut(), h, class.as_ptr(), null()) }).filter(|h| !h.is_null());
-    std::iter::successors(next(null_mut()), move |&h| next(h))
+/// The Notepad windows of this desktop, the front one first. All at once: a walk with FindWindowExW ends early where one closes.
+pub fn notepads() -> Vec<HWND> {
+    unsafe extern "system" fn notepad(h: HWND, all: LPARAM) -> i32 {
+        let mut class = [0u16; 32];
+        unsafe { GetClassNameW(h, class.as_mut_ptr(), 32) };
+        if from_w(&class) == "wintools-notepad" {
+            unsafe { &mut *(all as *mut Vec<HWND>) }.push(h);
+        }
+        1
+    }
+    let mut all = Vec::new();
+    unsafe { EnumWindows(Some(notepad), &raw mut all as LPARAM) };
+    all
 }
 
 /// Those that start a program and go on. Another one may wait until the file is closed, as git does: it needs a process of its own.
@@ -41,7 +49,7 @@ pub fn to_running(p: &Path) -> bool {
         unsafe { DwmGetWindowAttribute(h, DWMWA_CLOAKED as u32, (&raw mut cloaked).cast(), 4) };
         cloaked == 0
     };
-    let Some(h) = notepads().find(here) else { return false };
+    let Some(h) = notepads().into_iter().find(here) else { return false };
     let (packed, mut pid, mut taken) = (pack(unsafe { GetTickCount() }, p), 0, 0);
     let c = COPYDATASTRUCT { dwData: MAGIC, cbData: packed.len() as u32, lpData: packed.as_ptr().cast_mut().cast() };
     unsafe {
@@ -127,7 +135,7 @@ mod tests {
 
     fn pump() {
         let mut m: MSG = unsafe { std::mem::zeroed() };
-        while unsafe { PeekMessageW(&mut m, null_mut(), 0, 0, PM_REMOVE) } != 0 {
+        while unsafe { PeekMessageW(&mut m, std::ptr::null_mut(), 0, 0, PM_REMOVE) } != 0 {
             unsafe { DispatchMessageW(&m) };
         }
     }

@@ -82,7 +82,7 @@ fn save_all() {
 
 /// The new look reaches the other Notepad windows too.
 fn every_notepad(msg: u32) {
-    notepads().for_each(|h| unsafe { PostMessageW(h, msg, 0, 0); });
+    notepads().into_iter().for_each(|h| unsafe { PostMessageW(h, msg, 0, 0); });
 }
 
 /// Ctrl with a digit key: that tab, 9 the last one. The key may be the layout's "+" or "-", which zoom.
