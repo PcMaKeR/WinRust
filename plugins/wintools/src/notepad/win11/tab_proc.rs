@@ -1,7 +1,7 @@
 //! The pointer on a tab: a press brings the tab to the front and lets it be dragged to another place, the close box lights up, and
 //! only a press and a release inside that box close the tab.
 use super::super::{state::*, tabs::switch};
-use super::{names, strip, tab_menu};
+use super::{handover, names, strip, tab_menu};
 use crate::{draw, gui::*};
 use std::cell::Cell;
 use windows_sys::Win32::{Graphics::Gdi::{InvalidateRect, MapWindowPoints}, UI::Shell::DefSubclassProc};
@@ -16,6 +16,11 @@ thread_local! {
 
 pub fn over_box(tab: HWND) -> bool {
     OVER.get() == tab as isize
+}
+
+/// Whether a tab is held and may be dragged.
+pub fn held() -> bool {
+    HELD.get() != 0
 }
 
 /// Whether the click a tab just told of was on its close box. Asking forgets it.
@@ -92,7 +97,10 @@ pub unsafe extern "system" fn tab_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             return 0;
         }
         WM_LBUTTONUP => CLOSE.set(here(DOWN.take() == h as isize && on_box())),
-        WM_CAPTURECHANGED => HELD.set(0),
+        WM_CAPTURECHANGED => {
+            HELD.set(0);
+            handover::again();
+        }
         WM_CONTEXTMENU => {
             tab_menu::open(h, lp);
             return 0;

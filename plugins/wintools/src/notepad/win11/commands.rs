@@ -1,6 +1,6 @@
 //! The commands upstream's Notepad does not have, and their numbers.
 use super::super::{actions::zoom, state::*, tabs::{save, switch}};
-use super::{options, page_setup, recent, tab_proc::index};
+use super::{handover::notepads, options, page_setup, recent, tab_proc::index};
 use crate::gui::*;
 use winrust_common::style;
 
@@ -82,15 +82,7 @@ fn save_all() {
 
 /// The new look reaches the other Notepad windows too.
 fn every_notepad(msg: u32) {
-    let class = w("wintools-notepad");
-    let mut h: HWND = std::ptr::null_mut();
-    loop {
-        h = unsafe { FindWindowExW(std::ptr::null_mut(), h, class.as_ptr(), std::ptr::null()) };
-        if h.is_null() {
-            break;
-        }
-        unsafe { PostMessageW(h, msg, 0, 0) };
-    }
+    notepads().for_each(|h| unsafe { PostMessageW(h, msg, 0, 0); });
 }
 
 /// Ctrl with a digit key: that tab, 9 the last one. The key may be the layout's "+" or "-", which zoom.

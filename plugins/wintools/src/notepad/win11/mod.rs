@@ -7,6 +7,7 @@ mod find_card;
 mod find_tests;
 mod find_view;
 mod frame;
+mod handover;
 mod look;
 mod menu_bar;
 mod menu_draw;
@@ -26,6 +27,7 @@ mod tab_proc;
 pub use options::own_style;
 pub(super) use commands::{command, keys};
 pub(super) use find_card::{focus_text, open as find_card};
+pub(super) use handover::to_running;
 pub(super) use names::spoken;
 pub(super) use options::wraps;
 pub(super) use page_setup::{PRINTER, area};
@@ -113,6 +115,17 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usi
         WM_SYSCOMMAND if wp & 0xFFF0 == SC_KEYMENU as usize && menu_bar::key(lp) => return 0,
         WM_ACTIVATE if wp & 0xFFFF == 0 => find_card::leave(),
         WM_SETFOCUS if find_card::come_back() => return 0,
+        WM_COPYDATA => {
+            if let Some(answer) = handover::asked(lp) {
+                return answer;
+            }
+        }
+        handover::OPEN => {
+            handover::open_waiting();
+            return 0;
+        }
+        WM_ENABLE if wp != 0 => handover::again(),
+        WM_EXITMENULOOP | WM_EXITSIZEMOVE => handover::again(),
         WM_TIMER if wp == status::OVER => {
             status::hush();
             return 0;

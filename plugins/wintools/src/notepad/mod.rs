@@ -37,6 +37,9 @@ pub fn run(path: Option<PathBuf>) {
     if path.as_deref().is_some_and(hand_over) {
         return;
     }
+    if path.as_deref().is_some_and(win11::to_running) {
+        return;
+    }
     unsafe { LoadLibraryW(w("Msftedit.dll").as_ptr()) };
     let _session_lock = session::claim_session_owner();
     let owns = _session_lock.is_some();
