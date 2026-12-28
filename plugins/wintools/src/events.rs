@@ -209,7 +209,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         WM_CREATE => {
             let combo = ctl(h, "COMBOBOX", "", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32, 0, 1);
             for (i, l) in channels().iter().enumerate() {
-                let shown = winrust_common::tables::text(winrust_common::lang!(), l).filter(|_| i < LOGS.len()).unwrap_or(l);
+                // only the Turkish table has all four names; others have just "System", for another place
+                let shown = winrust_common::tables::text(winrust_common::lang!(), l).filter(|_| i < LOGS.len() && winrust_common::lang!() == winrust_common::Lang::Tr).unwrap_or(l);
                 send(combo, CB_ADDSTRING, 0, w(shown).as_ptr() as isize);
             }
             let level = ctl(h, "COMBOBOX", "", WS_TABSTOP | CBS_DROPDOWNLIST as u32, 0, 4);

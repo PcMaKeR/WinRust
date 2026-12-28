@@ -80,7 +80,7 @@ pub(super) unsafe fn windows_rows() -> Vec<Row> {
                 flip(Opt::SecondNoClock);
                 second::invalidate();
             }),
-            toggle(t!("Виджеты на других мониторах", "Widgets on other monitors", ar: "الأدوات المصغّرة على الشاشات الأخرى", ja: "他のモニターのウィジェット", pt: "Widgets nos outros monitores", zh: "其他显示器上的小组件", cs: "Widgety na ostatních monitorech", es: "Widgets en los demás monitores", de: "Widgets auf den anderen Monitoren", fr: "Widgets sur les autres écrans", tr: "Diğer ekranlarda araçlar", tw: "其他顯示器上的小工具", ko: "다른 모니터의 위젯", uk: "Віджети на інших моніторах", pl: "Widżety na innych monitorach"), crate::opt(Opt::SecondNoWidgets) == 0, || {
+            toggle(t!("Виджеты на других мониторах", "Widgets on other monitors", ar: "الأدوات المصغّرة على الشاشات الأخرى", ja: "他のモニターのウィジェット", pt: "Widgets nos outros monitores", zh: "其他显示器上的小组件", cs: "Widgety na ostatních monitorech", es: "Widgets en los demás monitores", de: "Widgets auf den anderen Monitoren", fr: "Widgets sur les autres écrans", tr: "Diğer ekranlarda pencere öğeleri", tw: "其他顯示器上的小工具", ko: "다른 모니터의 위젯", uk: "Віджети на інших моніторах", pl: "Widżety na innych monitorach"), crate::opt(Opt::SecondNoWidgets) == 0, || {
                 flip(Opt::SecondNoWidgets);
                 second::invalidate();
             }),

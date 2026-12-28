@@ -141,9 +141,9 @@ pub(crate) fn cli(args: &[String]) -> i32 {
                 let status = if p.actions.is_none() {
                     t!("заглушка", "stub", ar: "بديل مؤقت", ja: "未実装", pt: "esboço", zh: "占位", es: "provisional", de: "Platzhalter", fr: "non implémenté", tr: "taslak", tw: "預留位置", uk: "заглушка", pl: "atrapa")
                 } else if (p.installed)() {
-                    t!("установлен", "installed", ar: "مثبّت", ja: "インストール済み", pt: "instalado", zh: "已安装", es: "instalado", de: "installiert", fr: "installé", tr: "yüklendi", tw: "已安裝", uk: "установлено", pl: "zainstalowano")
+                    t!("установлен", "installed", ar: "مثبّت", ja: "インストール済み", pt: "instalado", zh: "已安装", es: "instalado", de: "installiert", fr: "installé", tr: "yüklü", tw: "已安裝", uk: "установлено", pl: "zainstalowano")
                 } else {
-                    t!("не установлен", "not installed", ar: "غير مثبّت", ja: "未インストール", pt: "não instalado", zh: "未安装", es: "no instalado", de: "nicht installiert", fr: "non installé", tr: "yüklenmedi", tw: "未安裝", uk: "не встановлено", pl: "nie zainstalowano")
+                    t!("не установлен", "not installed", ar: "غير مثبّت", ja: "未インストール", pt: "não instalado", zh: "未安装", es: "no instalado", de: "nicht installiert", fr: "non installé", tr: "yüklü değil", tw: "未安裝", uk: "не встановлено", pl: "nie zainstalowano")
                 };
                 (p.name, status)
             }).collect();

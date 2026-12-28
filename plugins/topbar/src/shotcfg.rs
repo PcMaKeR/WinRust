@@ -9,7 +9,7 @@ pub(crate) struct Cfg {
 }
 
 pub(crate) fn default_name() -> &'static str {
-    t!("Screenshot %Y-%m-%d %H-%M-%S", "Screenshot %Y-%m-%d %H-%M-%S", tw: "螢幕擷取畫面 %Y-%m-%d %H-%M-%S", tr: "Ekran görüntüsü %Y-%m-%d %H-%M-%S")
+    t!("Screenshot %Y-%m-%d %H-%M-%S", "Screenshot %Y-%m-%d %H-%M-%S", tw: "Screenshot %Y-%m-%d %H-%M-%S", tr: "Ekran görüntüsü %Y-%m-%d %H-%M-%S")
 }
 
 pub(crate) fn parse(text: &str) -> Cfg {
@@ -92,7 +92,7 @@ pub(crate) fn file_name(template: &str, t: [u16; 6], window: &str) -> String {
     out += rest;
     let out: String = out.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).take(150).collect();
     let out = out.trim().trim_end_matches('.').to_string(); // Windows drops these, and ".." must not remain
-    if out.is_empty() { t!("Screenshot", "Screenshot", tw: "螢幕擷取畫面", tr: "Ekran görüntüsü").to_string() } else { out }
+    if out.is_empty() { t!("Screenshot", "Screenshot", tw: "Screenshot", tr: "Ekran görüntüsü").to_string() } else { out }
 }
 
 /// The picture Edit opens: the saved file (`saved` is "" when none was kept), else the copy in the temp folder.

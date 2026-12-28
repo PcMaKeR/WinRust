@@ -181,12 +181,15 @@ pub fn run_task(cmd: &str) -> bool {
     }
 }
 
-/// The line with its program in quotes: the longest name that is a file. Without them Windows reads "D:\My Tools\setup.exe /S"
-/// from its first space on and starts D:\My.exe when there is one.
+/// The line with its program in quotes: the longest name that is there, typed with .exe or without. Unquoted, Windows reads
+/// "D:\My Tools\setup /S" from its first space on and starts D:\My.exe when there is one.
 fn quote_program(cmd: &str) -> String {
-    let ends = std::iter::once(cmd.len()).chain(cmd.rmatch_indices(char::is_whitespace).map(|(i, _)| i));
-    let file = ends.map(|i| cmd[..i].trim_end()).find(|file| std::path::Path::new(file).is_file());
-    file.map_or_else(|| cmd.into(), |file| format!("\"{file}\"{}", &cmd[file.len()..]))
+    let ends = std::iter::once(cmd.len()).chain(cmd.rmatch_indices(|c: char| c.is_whitespace() || matches!(c, '\\' | '/')).map(|(i, _)| i));
+    let mut names = ends.map(|i| cmd[..i].trim_end()).flat_map(|name| [(name, ""), (name, ".exe")]);
+    let Some((mut name, mut ext)) = names.find(|(name, ext)| std::path::Path::new(&format!("{name}{ext}")).exists()) else { return cmd.into() };
+    // a folder without what was typed behind it: up to the next space, or D:\My of the folder's name is still read as the program
+    if cmd[name.len()..].starts_with(['\\', '/']) { (name, ext) = (cmd[name.len()..].find(char::is_whitespace).map_or(cmd, |n| &cmd[..name.len() + n]), ""); }
+    format!("\"{name}{ext}\"{}", &cmd[name.len()..])
 }
 
 /// The program and its arguments, when there are any. None: a path cut at a space, which can name another program (D:\My.cmd).
@@ -211,12 +214,14 @@ fn elevation_preserves_quoted_paths_and_arguments() {
 fn a_path_without_quotes_is_not_cut_at_its_first_space() {
     let dir = std::env::temp_dir().join(format!("rtaskmgr-run-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("My Tools")).unwrap();
-    for f in ["My.cmd", r"My Tools\setup.exe"] { std::fs::write(dir.join(f), "").unwrap(); }
-    let (setup, missing) = (format!(r"{}\My Tools\setup.exe", dir.display()), format!(r"{}\My Tools\missing.exe /S", dir.display()));
-    assert_eq!(elevation_args(&quote_program(&setup)), Some((&*setup, "")));
-    assert_eq!(elevation_args(&quote_program(&format!("{setup}  /S a b"))), Some((&*setup, "/S a b")));
-    assert_eq!(elevation_args(&quote_program(&missing)), None);
-    assert_eq!(quote_program(&format!("\"{setup}\" /S")), format!("\"{setup}\" /S"));
+    for f in ["My.exe", r"My Tools\setup.exe"] { std::fs::write(dir.join(f), "").unwrap(); }
+    let at = |name: &str| format!(r"{}\{name}", dir.display());
+    for (typed, program, args) in [(r"My Tools\setup.exe", r"My Tools\setup.exe", ""), (r"My Tools\setup.exe  /S a b", r"My Tools\setup.exe", "/S a b"), (r"My Tools\setup /S", r"My Tools\setup.exe", "/S"),
+        ("My /S", "My.exe", "/S"), ("My Tools", "My Tools", ""), (r"My Tools\missing /S", r"My Tools\missing", "/S")] {
+        assert_eq!(elevation_args(&quote_program(&at(typed))), Some((&*at(program), args)), "{typed}");
+    }
+    assert_eq!(quote_program(&format!("\"{}\" /S", at("My Tools"))), format!("\"{}\" /S", at("My Tools")));
+    assert_eq!(elevation_args(&at(r"My Tools\setup.exe /S")), None);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

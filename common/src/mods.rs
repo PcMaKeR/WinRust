@@ -191,7 +191,7 @@ pub fn write_widgets(text: &str) -> std::io::Result<()> {
 pub fn install_in(dir: &std::path::Path, file: &str, text: &str) -> Result<Vec<Mod>, String> {
     let mods = parse(text);
     if !safe_file(file) || (mods.is_empty() && !file.ends_with(".rhai")) {
-        return Err(crate::tf!("{file}: not a mod", "{file}: not a mod", tr: "{file}: bir mod değil", tw: "{file}：不是模組"));
+        return Err(crate::tf!("{file}: not a mod", "{file}: not a mod", tr: "{file}: mod değil", tw: "{file}：不是模組"));
     }
     crate::style::write_atomic(dir, file, text).map_err(|e| e.to_string())?;
     Ok(mods)

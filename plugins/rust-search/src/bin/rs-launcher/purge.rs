@@ -152,7 +152,7 @@ pub(crate) unsafe fn run_purge(h: HWND) {
         let mut lines = vec![winrust_common::tf!("{} удалено ({})", "{} removed ({})", ar: "أُزيل {} ({})", ja: "{} 削除しました ({})", pt: "{} removidos ({})", zh: "已删除 {}（{}）", es: "Eliminación completa: {} ({})", de: "{} entfernt ({})", fr: "{} supprimé ({})", tr: "{} kaldırıldı ({})", tw: "已移除 {}（{}）", uk: "{} видалено ({})", pl: "Usunięto: {} ({})", files_text(files as usize), size_text(bytes))];
         if hits.is_empty() {
             lines.push(winrust_common::t!("В реестре нет записей, указывающих на него.", "No registry entries pointed to it.", ar: "لم تكن هناك إدخالات سجل تشير إليه.", ja: "これを指すレジストリ エントリはありません。", pt: "Nenhuma entrada do registro apontava para ele.", zh: "没有指向它的注册表项。", es: "Ninguna entrada del registro apuntaba a él.", de: "Keine Registrierungseinträge verwiesen darauf.", fr: "Aucune entrée du registre ne pointait vers cet élément.", tr: "Buna işaret eden kayıt defteri girdisi yok.", tw: "沒有指向它的登錄項目。", uk: "У реєстрі не було записів, які вказували на нього.", pl: "Żadne wpisy rejestru na to nie wskazywały.").into());
-            return post(hw, seq, done(winrust_common::t!("Удалено", "Deleted", ar: "تاريخ الحذف", ja: "削除しました", pt: "Excluído", zh: "已删除", es: "Eliminado", de: "Gelöscht", fr: "Supprimé", tr: "Silinme tarihi", tw: "已刪除", uk: "Видалено", pl: "Usunięto"), lines, true, None));
+            return post(hw, seq, done(winrust_common::t!("Удалено", "Deleted", ar: "تاريخ الحذف", ja: "削除しました", pt: "Excluído", zh: "已删除", es: "Eliminado", de: "Gelöscht", fr: "Supprimé", tr: "Silindi", tw: "已刪除", uk: "Видалено", pl: "Usunięto"), lines, true, None));
         }
         let bak = backup_path(&path);
         if let Err(e) = regsweep::backup(&hits, &bak) {
@@ -164,7 +164,7 @@ pub(crate) unsafe fn run_purge(h: HWND) {
         if r.denied > 0 {
             lines.push(winrust_common::tf!("{} требуют прав администратора и оставлены как есть", "{} need administrator rights and were left in place", ar: "يحتاج {} إلى حقوق المسؤول وتُرك في مكانه", ja: "{} は管理者権限が必要なため残しました", pt: "{} exigem direitos de administrador e foram mantidas", zh: "{} 需要管理员权限，已保留", es: "{} necesitan permisos de administrador y se dejaron en su lugar", de: "Für {} sind Administratorrechte erforderlich, sie blieben unverändert", fr: "{} nécessitent des droits administrateur et n’ont pas été supprimés", tr: "{} için yönetici izni gerekiyor; oldukları yerde bırakıldılar", tw: "{} 需要系統管理員權限，已保留於原處", uk: "{} потребують прав адміністратора і залишені без змін", pl: "Wymagają uprawnień administratora i pozostały na miejscu: {}", entries_text(r.denied)));
         }
-        post(hw, seq, done(winrust_common::t!("Удалено", "Deleted", ar: "تاريخ الحذف", ja: "削除しました", pt: "Excluído", zh: "已删除", es: "Eliminado", de: "Gelöscht", fr: "Supprimé", tr: "Silinme tarihi", tw: "已刪除", uk: "Видалено", pl: "Usunięto"), lines, r.denied == 0, Some(bak.display().to_string())));
+        post(hw, seq, done(winrust_common::t!("Удалено", "Deleted", ar: "تاريخ الحذف", ja: "削除しました", pt: "Excluído", zh: "已删除", es: "Eliminado", de: "Gelöscht", fr: "Supprimé", tr: "Silindi", tw: "已刪除", uk: "Видалено", pl: "Usunięto"), lines, r.denied == 0, Some(bak.display().to_string())));
     });
 }
 

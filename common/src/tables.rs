@@ -410,7 +410,7 @@ pub fn text(l: Lang, en: &str) -> Option<&'static str> {
             _ => return None,
         },
         Lang::Tr => match en {
-            "rs-overlay task was not created: it starts via Run, with a Windows startup delay" => "rs-overlay görevi oluşturulmadı: Bu görev, “Çalıştır” üzerinden başlatılıyor ve Windows’un açılışında bir gecikme yaşanıyor",
+            "rs-overlay task was not created: it starts via Run, with a Windows startup delay" => "rs-overlay görevi oluşturulamadı: Run kayıt defteri anahtarıyla, Windows'un başlangıç gecikmesinden sonra başlayacak",
             "Start menu shortcut 'Rust Explorer' was not created" => "Başlat menüsünde 'Rust Explorer' kısayolu oluşturulamadı",
             "overlay is not running now: it starts at the next logon" => "rs-overlay şu anda çalışmıyor: bir sonraki oturum açışta başlayacak",
             "Device Manager" => "Aygıt Yöneticisi",
@@ -580,7 +580,7 @@ pub fn text(l: Lang, en: &str) -> Option<&'static str> {
             "Open with: choose which program opens the selected file" => "Birlikte aç: seçili dosyayı açacak programı seçme",
             "Share (Give access to): classic file sharing menu" => "Paylaş (Şuna erişim ver): klasik dosya paylaşımı menüsü",
             "Share (ModernSharing): Nearby Share / app sharing panel" => "Paylaş (ModernSharing): Yakın paylaşım / uygulamayla paylaşma paneli",
-            "Encrypt (EFS): encrypt or decrypt files/folders" => "Şifrele (EFS): dosya/klasör şifreleme veya şifresini çözme",
+            "Encrypt (EFS): encrypt or decrypt files/folders" => "Şifrele (EFS): dosya/klasör şifreleme veya şifre çözme",
             "Work Folders: manage and sync work folders" => "Çalışma Klasörleri: çalışma klasörlerini yönetme ve eşitleme",
             "OneDrive file sync: share, keep on device, free up space, view online" => "OneDrive dosya eşitleme: paylaşma, cihazda tutma, yer açma, çevrimiçi görüntüleme",
             "Restore previous versions: recover from restore points or File History" => "Önceki sürümleri geri yükle: geri yükleme noktalarından veya Dosya Geçmişi'nden kurtarma",
