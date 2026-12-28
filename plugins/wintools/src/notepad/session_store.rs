@@ -6,7 +6,7 @@ use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 
 const DISABLED_FILE: &str = "disabled.txt";
-const MANIFEST_FILE: &str = "session.tsv";
+pub(super) const MANIFEST_FILE: &str = "session.tsv";
 const HEADER: &str = "v1";
 
 pub(super) enum Payload<T> {

@@ -1,5 +1,5 @@
 use super::codec::{MAX, decode, mostly_lf};
-use super::session_store::{LoadedTab, Payload, SaveTab, base_file, clear_session_in, enabled_in, load_session_in, save_session_in, set_enabled_in, tab_file};
+use super::session_store::{LoadedTab, Payload, SaveTab, base_file, enabled_in, load_session_in, save_session_in, set_enabled_in, tab_file};
 use super::state::*;
 use super::tabs::{new_tab, switch};
 use crate::gui::*;
@@ -96,9 +96,9 @@ pub(super) fn persist_session() -> bool {
     let Some(dir) = super::win11::saves_in(dir) else { return false };
     let docs = DOCS.with_borrow(Clone::clone);
     if docs.is_empty() {
-        clear_session_in(&dir);
-        return true;
+        return false; // win11: it still starts, and what is saved is not in a tab yet
     }
+    let first_id = NEXT_DOC_ID.get();
     let mut next_ids = Vec::with_capacity(docs.len());
     let tabs: Vec<SaveTab> = docs.iter().map(|d| {
         let e = d.edit as HWND;
@@ -123,6 +123,7 @@ pub(super) fn persist_session() -> bool {
         SaveTab { path: d.path.clone(), enc: d.enc, lf: d.lf, modified: is_mod, text, disk }
     }).collect();
     if save_session_in(&dir, CUR.get().min(tabs.len() - 1), &tabs).is_err() {
+        NEXT_DOC_ID.set(first_id); // win11: the next try writes over the files of this one
         return false;
     }
     DOCS.with_borrow_mut(|all| {
@@ -147,8 +148,8 @@ pub(super) fn toggle_restore_session() {
     let next = {
         let Some(_io) = lock_session_io(&dir) else { return };
         let next = !enabled_in(&dir);
-        if !next {
-            super::win11::clear_all(&dir);
+        if !next && !super::win11::clear_all(&dir) {
+            return;
         }
         if set_enabled_in(&dir, next).is_err() {
             return;
@@ -212,7 +213,10 @@ pub(super) fn restore_session() -> bool {
         return false;
     }
     let Some(saved) = (|| {
-        let _io = lock_session_io(&dir)?;
+        let Some(_io) = lock_session_io(&dir) else {
+            OWNS_SESSION.set(false); // win11: as with a busy one below
+            return None;
+        };
         if !enabled_in(&dir) {
             return None;
         }

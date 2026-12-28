@@ -1,8 +1,8 @@
 use super::super::{session::*, state::*, tabs::*};
-use super::{keep::TAKE, whole::{Dir, Notepad}};
+use super::{handover::free, keep::TAKE, whole::{Dir, Notepad}};
 use crate::gui::*;
 use std::{fs, os::windows::fs::OpenOptionsExt};
-use windows_sys::Win32::System::SystemInformation::GetTickCount;
+use windows_sys::Win32::{Foundation::CloseHandle, System::{SystemInformation::GetTickCount, Threading::CreateEventW}};
 use winrust_common::proc;
 
 #[test]
@@ -106,6 +106,7 @@ fn text_the_first_window_cannot_keep_is_asked_about() {
     let held = fs::OpenOptions::new().read(true).share_mode(1).open(dir.0.join("session").join("session.tsv")).unwrap();
     same("it cannot save");
     drop(held);
+    assert!(two.on(free), "it stays, so a file may open in it again");
     let take = |n: &Notepad, age: u32, other: bool| {
         n.on(move || {
             let sent = unsafe { GetTickCount() }.wrapping_sub(age) as usize;
@@ -200,4 +201,78 @@ fn a_tab_closed_by_hand_does_not_come_back() {
     let one = dir.start();
     assert_eq!(one.tabs(), ["[*:bir]"]);
     one.close();
+}
+
+#[test]
+fn saved_files_the_first_window_cannot_take_wait_for_the_next_start() {
+    let dir = Dir::new("saved");
+    let (one, two) = (dir.start(), dir.start());
+    two.open(&dir.file("a"));
+    one.on(|| unsafe { EnableWindow(main_h(), 0) });
+    assert_eq!(two.close(), 0);
+    let two = dir.start();
+    assert_eq!(two.tabs(), ["[a:a]"]);
+    two.kill();
+    one.kill();
+}
+
+#[test]
+fn the_option_goes_off_only_once_a_window_has_the_text_of_a_closed_one() {
+    let dir = Dir::new("unseen");
+    let (one, two) = dir.two();
+    assert_eq!(one.close(), 0);
+    let held = fs::OpenOptions::new().read(true).share_mode(0).open(dir.0.join("session").join("session.tsv")).unwrap();
+    let three = dir.start(); // it would be the owner, but cannot read that text either
+    for n in [&two, &three] {
+        n.on(toggle_restore_session);
+        assert!(n.on(enabled) && dir.has("tab-1.txt"));
+    }
+    drop(held);
+    two.on(toggle_restore_session);
+    assert_eq!(two.tabs(), ["*:iki", "[*:bir]"]);
+    assert_eq!(fs::read_dir(dir.0.join("session")).unwrap().count(), 1, "that it is off");
+    two.kill();
+    three.kill();
+}
+
+#[test]
+fn a_start_that_cannot_get_at_the_session_does_not_write_over_it() {
+    let dir = Dir::new("locked");
+    let one = dir.start();
+    one.write("bir");
+    assert_eq!(one.close(), 0);
+    // while an event has the name of the lock, nobody gets that, and at once instead of after 5 s
+    let name = w(&format!("Local\\WinRustNotepadSessionIo-{:016x}", dir_hash(&dir.0.join("session"))));
+    let event = unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) };
+    let one = dir.start();
+    assert_eq!(one.tabs(), ["[:]"]);
+    unsafe { CloseHandle(event) };
+    one.write("iki");
+    one.save_timer();
+    one.kill();
+    let one = dir.start();
+    assert_eq!(one.tabs(), ["*:bir", "[*:iki]"]);
+    one.close();
+}
+
+#[test]
+fn a_save_that_fails_is_tried_again_while_tabs_are_kept() {
+    let dir = Dir::new("again");
+    let session = dir.0.join("session");
+    let one = dir.start();
+    one.write("bir");
+    // whether the timer runs again, and how many files there are
+    let save = || {
+        one.save_timer();
+        (one.on(|| unsafe { KillTimer(main_h(), SAVE_TIMER) } != 0), fs::read_dir(&session).unwrap().count())
+    };
+    assert_eq!(save(), (false, 2), "the list and the text");
+    let held = fs::OpenOptions::new().read(true).share_mode(1).open(session.join("session.tsv")).unwrap();
+    one.write("iki");
+    assert_eq!([save(), save(), save()], [(true, 3); 3], "not one more with each try");
+    drop(held);
+    assert_eq!(save(), (false, 2));
+    one.on(toggle_restore_session);
+    assert_eq!(save(), (false, 1), "that it is off");
+    one.kill();
 }
