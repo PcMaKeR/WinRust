@@ -29,8 +29,6 @@ pub struct Snap {
 }
 
 impl Snap {
-    pub fn spotify(&self) -> bool { self.id.as_deref().is_none_or(is_spotify) }
-
     /// 0 a 1: quanto da musica ja tocou agora; 0 quando nao ha duracao (ao vivo).
     pub fn part(&self) -> f64 {
         if self.end <= 0 { return 0.0 }
@@ -42,11 +40,8 @@ impl Snap {
     pub fn process(&self) -> Option<String> {
         let id = self.id.as_deref()?;
         let low = id.to_lowercase();
-        if is_spotify(id) && !testing() { return Some("Spotify".into()) }
-        for (key, name) in [("opera", "opera"), ("chrome", "chrome"), ("edge", "msedge"), ("brave", "brave"), ("firefox", "firefox"), ("308046b0af4a39cb", "firefox"), ("vivaldi", "vivaldi"), ("zunemusic", "Microsoft.Media.Player")] {
-            if low.contains(key) { return Some(name.into()) }
-        }
-        low.ends_with(".exe").then(|| id[..id.len() - 4].rsplit(['\\', '/']).next().unwrap().to_string())
+        if low.ends_with(".exe") { return id[..id.len() - 4].rsplit(['\\', '/']).next().map(Into::into) }
+        BROWSERS.iter().chain(&PLAYERS).find(|p| low.contains(p.0)).map(|p| p.1.into())
     }
 }
 
@@ -61,8 +56,27 @@ pub fn send(d: Do) { if let Some(s) = SEND.get() { let _ = s.send(Msg::Do(d)); }
 
 /// Os testes nunca mexem nos players de verdade.
 pub fn testing() -> bool { std::env::var_os("VIEWBAR_TESTE").is_some() }
-fn is_spotify(id: &str) -> bool { id.to_lowercase().contains("spotify") }
-fn ours(id: &str) -> bool { if testing() { id == "SpotifyTest.exe" || id == "OtherTest.exe" } else { settings::others() || is_spotify(id) } }
+fn ours(id: &str) -> bool { if testing() { id == "SpotifyTest.exe" || id == "OtherTest.exe" } else { settings::others() || is_ytm(id) } }
+
+// what the player's id contains, and its process
+const BROWSERS: [(&str, &str); 7] = [("opera", "opera"), ("chrome", "chrome"), ("edge", "msedge"), ("brave", "brave"), ("firefox", "firefox"), ("308046b0af4a39cb", "firefox"), ("vivaldi", "vivaldi")];
+const PLAYERS: [(&str, &str); 5] = [("music.youtube.com", "msedge"), ("th-ch", "YouTube Music"), ("youtube_music_desktop_app", "youtube-music-desktop-app"), ("spotify", "Spotify"), ("zunemusic", "Microsoft.Media.Player")];
+
+/// The installed web app or a desktop client; a tab in a browser window only has the browser's id.
+/// Chromium cuts the middle out of a web app's id to fit Windows' limit: cinhimbnkkaeohfgghhklpknlkffjgod never comes whole.
+fn is_ytm(id: &str) -> bool {
+    let low = id.to_lowercase();
+    let app = low.split("_crx_").nth(1).and_then(|s| s.split('.').next()).unwrap_or("");
+    low.contains("music.youtube.com") || low.replace(['-', '_', ' '], "").contains("youtubemusic") || (app.starts_with("cinhi") && app.ends_with("knlkffjgod"))
+}
+
+fn rank(id: &str) -> u8 { let low = id.to_lowercase(); if is_ytm(id) { 0 } else if BROWSERS.iter().any(|b| low.contains(b.0)) { 1 } else { 2 } }
+
+/// Playing: YouTube Music, then a browser, then any other; of two alike, the one on show. Nothing plays: the one on show, else a paused YouTube Music.
+fn choose<'a, S>(all: &'a [(S, String, bool)], shown: Option<&String>) -> Option<&'a (S, String, bool)> {
+    let last = |s: &&(S, String, bool)| Some(&s.1) == shown;
+    all.iter().filter(|s| s.2).min_by_key(|s| (rank(&s.1), !last(s))).or_else(|| all.iter().find(last)).or_else(|| all.iter().find(|s| is_ytm(&s.1)))
+}
 
 fn now() -> i64 { let f = unsafe { GetSystemTimeAsFileTime() }; ((f.dwHighDateTime as i64) << 32) | f.dwLowDateTime as i64 }
 
@@ -179,12 +193,9 @@ impl Reader {
         let ids: Vec<String> = self.manager.GetSessions()?.into_iter().filter_map(|s| s.SourceAppUserModelId().ok()).map(|s| s.to_string_lossy()).collect();
         if self.list || !ids.iter().eq(self.all.iter().map(|s| &s.1)) { self.watch(tx)?; self.list = false }
 
-        // Spotify tocando; outro player tocando; o que tocou por ultimo; Spotify parado
         let live = |s: &Session| s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|p| p == Status::Playing);
         let mine: Vec<_> = self.all.iter().filter(|s| ours(&s.1)).map(|s| (s.0.clone(), s.1.clone(), live(&s.0))).collect();
-        let last = |s: &&(Session, String, bool)| Some(&s.1) == self.id.as_ref();
-        let on = || mine.iter().filter(|s| s.2);
-        let next = on().find(|s| is_spotify(&s.1)).or(on().find(last)).or(on().next()).or(mine.iter().find(last)).or(mine.iter().find(|s| is_spotify(&s.1))).cloned();
+        let next = choose(&mine, self.id.as_ref()).cloned();
         let id = next.as_ref().map(|s| s.1.clone());
         if id != self.id { (self.read, self.seek) = (true, 0) }
         let n = &mut self.snap;
@@ -249,4 +260,50 @@ fn read_cover(p: &GlobalSystemMediaTransportControlsSessionMediaProperties, size
 pub fn clock(t: i64) -> String {
     let s = t / 10_000_000;
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // the web app as Chromium names it (BuildAppUserModelId, 64 characters): first profile, another profile; Edge's package; the desktop clients
+    const YTM: [(&str, &str); 7] = [
+        ("Chrome._crx_cinhimbnkkghhklpknlkffjgod", "chrome"), ("Chrome._crx_cinhiknlkffjgod.UserData.Profile1", "chrome"), ("MSEdge._crx_cinhimbnkkghhklpknlkffjgod", "msedge"),
+        ("music.youtube.com-5D2B7C1A_pd8mbgmqs65xy!App", "msedge"), ("com.github.th-ch.youtube-music", "YouTube Music"),
+        ("com.squirrel.youtube_music_desktop_app.youtube-music-desktop-app", "youtube-music-desktop-app"), ("YouTube Music.exe", "YouTube Music"),
+    ];
+    const BROWSER: [(&str, &str); 6] = [("MSEdge", "msedge"), ("Chrome", "chrome"), ("Chrome.UserData.Profile1", "chrome"), ("308046B0AF4A39CB", "firefox"), ("firefox.exe", "firefox"), ("Chrome._crx_agimnkijcaahngcdmfeangaknmldooml", "chrome")];
+    const OTHER: [(&str, &str); 4] = [("Spotify.exe", "Spotify"), ("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "Spotify"), ("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic", "Microsoft.Media.Player"), (r"C:\Apps\AIMP\AIMP.exe", "AIMP")];
+
+    #[test]
+    fn ranks_and_processes() {
+        for (n, list) in [&YTM[..], &BROWSER, &OTHER].into_iter().enumerate() {
+            for (id, process) in list {
+                assert_eq!(rank(id), n as u8, "{id}");
+                assert_eq!(Snap { id: Some(id.to_string()), ..Default::default() }.process().as_deref(), Some(*process), "{id}");
+            }
+        }
+        // the program's own test player must never lead to the real Spotify
+        assert_eq!(Snap { id: Some("SpotifyTest.exe".into()), ..Default::default() }.process().as_deref(), Some("SpotifyTest"));
+        assert_eq!(Snap { id: Some("VideoLAN.VLC_paz6r1rewnh0a!App".into()), ..Default::default() }.process(), None);
+        assert_eq!(Snap::default().process(), None);
+    }
+
+    #[test]
+    fn chooses_the_player() {
+        let pick = |all: &[(&str, bool)], shown: Option<&str>| {
+            let all: Vec<_> = all.iter().map(|(id, on)| ((), id.to_string(), *on)).collect();
+            choose(&all, shown.map(String::from).as_ref()).map(|s| s.1.clone())
+        };
+        let (app, edge, chrome, other) = (YTM[0].0, "MSEdge", "Chrome", "Spotify.exe");
+        let got = |id: &str| Some(id.to_string());
+        assert_eq!(pick(&[(other, true), (edge, true), (app, true)], Some(other)), got(app));
+        assert_eq!(pick(&[(other, true), (edge, true), (app, false)], Some(app)), got(edge));
+        assert_eq!(pick(&[(other, true), (edge, false), (app, false)], Some(app)), got(other));
+        assert_eq!(pick(&[(edge, true), (chrome, true)], Some(chrome)), got(chrome)); // no jumping between two browsers
+        assert_eq!(pick(&[(edge, true), (chrome, true)], None), got(edge));
+        assert_eq!(pick(&[(app, false), (edge, false)], Some(edge)), got(edge)); // paused: stays
+        assert_eq!(pick(&[(edge, false), (app, false)], None), got(app));
+        assert_eq!(pick(&[(edge, false), (other, false)], None), None);
+    }
 }

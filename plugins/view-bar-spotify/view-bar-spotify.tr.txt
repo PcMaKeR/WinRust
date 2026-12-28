@@ -1,0 +1,9 @@
+# name: YouTube Music çubuğu
+# author: jefimdev
+# github: https://github.com/jefimdev
+# description: WinRust görev çubuğunda YouTube Music'te çalan parçayı gösterir; denetimler, ilerleme durumu, ses düzeyi ve albüm kapağıyla
+startup YouTube Music çubuğu = "%LOCALAPPDATA%\WinRust\spotify-widget\view-bar-spotify.exe"
+command YouTube Music çubuğu: aç = "%LOCALAPPDATA%\WinRust\spotify-widget\view-bar-spotify.exe"
+command YouTube Music çubuğu: cam stili = "%LOCALAPPDATA%\WinRust\spotify-widget\view-bar-spotify.exe" --style glass
+command YouTube Music çubuğu: çubuk stili = "%LOCALAPPDATA%\WinRust\spotify-widget\view-bar-spotify.exe" --style bar
+command YouTube Music çubuğu: kapat = "%LOCALAPPDATA%\WinRust\spotify-widget\view-bar-spotify.exe" --close

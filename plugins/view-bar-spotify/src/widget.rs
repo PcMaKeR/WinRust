@@ -1,5 +1,5 @@
 //! O widget de uma barra: estado, animacoes, desenho e mouse. As medidas sao em DIP (1 = um pixel a 100%).
-use crate::{app::{App, post_close}, backdrop, bars, design::*, gfx::*, media::{self, Do, Repeat}, settings, t, theme::Rgb};
+use crate::{app::{App, post_close}, backdrop, bars, design::*, gfx::*, media::{self, Do, Repeat}, percent, settings, t, theme::Rgb};
 use std::time::{Duration, Instant};
 use windows::Win32::{Foundation::*, Graphics::Direct2D::ID2D1Bitmap, UI::WindowsAndMessaging::*};
 use windows_numerics::Matrix3x2;
@@ -289,7 +289,7 @@ impl Widget {
     pub fn show_volume(&mut self, app: &App, v: Option<f32>) {
         self.toasts += 1;
         let full = self.level == Level::Full;
-        let s = match v { None if full => t("No audio", "Sem áudio").into(), None => "–".into(), Some(v) => format!("{}{:.0}%", if full { "Volume " } else { "" }, v * 100.0) };
+        let s = match v { None if full => t("No audio", "Sem áudio").into(), None => "–".into(), Some(v) => format!("{}{}", if full { t("Volume ", "Volume ") } else { "" }, percent(v as f64 * 100.0)) };
         self.toast = app.gfx.text(&s, &app.font, 11.5, true, None, 200.0, 1.0);
         self.texts.go(0.0, 80, 0);
         if !full { self.right.go(0.0, 80, 0) }
@@ -543,7 +543,7 @@ const BUTTONS: [Hit; 5] = [Hit::Shuffle, Hit::Prev, Hit::Play, Hit::Next, Hit::R
 
 /// Menu do botao direito, nas cores da barra.
 #[derive(Clone, Copy, PartialEq)]
-pub enum Act { Bar, Glass, Color, Preview, Compact, Others, Keys, Hide(u64), On(settings::Where), Motion(Motion), Scenery(Scenery), Title(TitleFx), Clip(bool), Custom, Reset, Quit, Credits }
+pub enum Act { Bar, Glass, Color, Preview, Compact, Others, Keys, Hide(u64), On(settings::Where), Motion(Motion), Scenery(Scenery), Title(TitleFx), Custom, Reset, Quit, Credits }
 
 pub struct Row { text: String, act: Option<Act>, sub: Vec<(String, Act, bool)>, on: bool, line: bool, dim: bool, off: bool }
 
@@ -561,7 +561,7 @@ pub const TITLES: [(&str, &str, TitleFx); 5] = [("Off", "Desligado", TitleFx::Of
 fn rows() -> Vec<Row> {
     use settings as s;
     let (h, p, m) = (s::hide_after(), s::place(), Motion::load());
-    let (back, fx, clip, off) = (Scenery::load(), TitleFx::load(), flag("clipe"), m == Motion::Off);
+    let (back, fx, off) = (Scenery::load(), TitleFx::load(), m == Motion::Off);
     vec![
         row("Style: match the bar", "Estilo: padrão da barra", Act::Bar, !s::glass()),
         row("Style: Glass", "Estilo: Glass", Act::Glass, s::glass()),
@@ -569,7 +569,7 @@ fn rows() -> Vec<Row> {
         row("Use album color", "Usar a cor da capa", Act::Color, s::cover_color()),
         row("Preview on hover", "Prévia ao passar o mouse", Act::Preview, s::preview()),
         row("Compact mode", "Modo compacto", Act::Compact, s::compact()),
-        row("Other players", "Outros players", Act::Others, s::others()),
+        row("Browsers and other players", "Navegadores e outros players", Act::Others, s::others()),
         row("Keyboard shortcuts", "Atalhos de teclado", Act::Keys, s::hotkeys()),
         group("Hide when idle for", "Sumir sem tocar após", vec![("10 seconds", "10 segundos", Act::Hide(10), h == 10), ("30 seconds", "30 segundos", Act::Hide(30), h == 30), ("1 minute", "1 minuto", Act::Hide(60), h == 60), ("Never", "Nunca", Act::Hide(0), h == 0)]),
         group("Show on", "Mostrar em", vec![("All monitors", "Todos os monitores", Act::On(s::Where::All), p == s::Where::All), ("Primary only", "Só no principal", Act::On(s::Where::Primary), p == s::Where::Primary), ("Others only", "Só nos outros", Act::On(s::Where::Others), p == s::Where::Others)]),
@@ -577,13 +577,12 @@ fn rows() -> Vec<Row> {
         Row { off: backdrop::desktop().is_none(), ..group("3D backdrop", "Fundo 3D", vec![("Off", "Desligado", Act::Motion(Motion::Off), m == Motion::Off), ("Calm", "Calmo", Act::Motion(Motion::Calm), m == Motion::Calm), ("Strong", "Forte", Act::Motion(Motion::Strong), m == Motion::Strong), ("Still", "Parado", Act::Motion(Motion::Still), m == Motion::Still)]) },
         Row { off, ..group("Background", "Papel de parede", SCENERIES.iter().map(|(e, p, v)| (*e, *p, Act::Scenery(*v), *v == back)).collect()) },
         Row { off, ..group("Title effect", "Efeito do título", TITLES.iter().map(|(e, p, v)| (*e, *p, Act::Title(*v), *v == fx)).collect()) },
-        Row { off, ..group("Music video", "Clipe da música", vec![("Show", "Mostrar", Act::Clip(true), clip), ("Off", "Desligado", Act::Clip(false), !clip)]) },
         row("Customize…", "Personalizar…", Act::Custom, false),
         line(),
         row("Reset position", "Voltar à posição padrão", Act::Reset, false),
         row("Close widget", "Fechar o widget", Act::Quit, false),
         line(),
-        Row { dim: true, ..row("View Bar Spotify · by jefimdev", "View Bar Spotify · por jefimdev", Act::Credits, false) },
+        Row { dim: true, ..row("YouTube Music bar · by jefimdev", "Barra do YouTube Music · por jefimdev", Act::Credits, false) },
     ]
 }
 
@@ -722,12 +721,9 @@ impl App {
         }
     }
 
-    /// Simbolo do player no lugar da capa, enquanto ela nao chega.
+    /// Nota no lugar da capa, enquanto ela nao chega.
     pub fn logo(&self, g: &Gfx, x: f64, y: f64, size: f64, a: f64) {
         if a <= 0.0 { return }
-        let (k, x, y) = (size / 20.0, x - size / 2.0, y - size / 2.0);
-        if !self.m.spotify() { return g.shape(&self.icons.note, x, y, k, self.theme.text, a, None) }
-        g.rect(rc(x, y, size, size), size, self.theme.text, a);
-        for (p, w) in self.icons.logo.iter().zip([2.0, 1.7, 1.4]) { g.shape(p, x, y, k, self.theme.bg, a, Some(w)) }
+        g.shape(&self.icons.note, x - size / 2.0, y - size / 2.0, size / 20.0, self.theme.text, a, None)
     }
 }

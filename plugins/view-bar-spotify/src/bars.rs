@@ -87,26 +87,34 @@ pub fn keep_above(h: HWND, bar: HWND) {
     }
 }
 
-/// Traz para a frente a janela de um programa aberto.
-pub fn focus(process: &str) {
+/// Traz para a frente a janela de um programa aberto; false quando nao ha nenhuma.
+pub fn focus(process: &str, track: &str) -> bool {
+    type Found = (Vec<u32>, Vec<(HWND, String)>);
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
         unsafe {
-            let (pids, found) = &mut *(l.0 as *mut (Vec<u32>, Option<HWND>));
-            let mut pid = 0;
+            let (pids, found) = &mut *(l.0 as *mut Found);
+            let (mut pid, mut title) = (0, [0; 512]);
             GetWindowThreadProcessId(h, Some(&mut pid));
-            if !pids.contains(&pid) || !IsWindowVisible(h).as_bool() || GetWindowTextLengthW(h) == 0 || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid()) { return true.into() }
-            *found = Some(h);
-            false.into()
+            if !pids.contains(&pid) || !IsWindowVisible(h).as_bool() || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid()) { return true.into() }
+            let n = GetWindowTextW(h, &mut title) as usize;
+            if n > 0 { found.push((h, String::from_utf16_lossy(&title[..n]))) }
+            true.into()
         }
     }
-    let mut data = (crate::volume::pids(process), None);
+    let mut data: Found = (crate::volume::pids(process), vec![]);
     unsafe {
         let _ = EnumWindows(Some(each), LPARAM(&mut data as *mut _ as isize));
-        if let Some(h) = data.1 {
-            if IsIconic(h).as_bool() { let _ = ShowWindow(h, SW_RESTORE); }
-            let _ = SetForegroundWindow(h);
-        }
+        let Some(h) = pick(&data.1, track) else { return false };
+        if IsIconic(h).as_bool() { let _ = ShowWindow(h, SW_RESTORE); }
+        let _ = SetForegroundWindow(h);
     }
+    true
+}
+
+/// The web app shares its process with all browser windows: the one that names the track, then one on YouTube Music, then the front one.
+fn pick(all: &[(HWND, String)], track: &str) -> Option<HWND> {
+    let score = |title: &str| (track.chars().count() > 3 && title.contains(track)) as u8 * 2 + title.contains("YouTube Music") as u8;
+    all.iter().min_by_key(|w| std::cmp::Reverse(score(&w.1))).map(|w| w.0)
 }
 
 /// Colunas ocupadas da barra; as do proprio widget (de skip.0 a skip.1, em pixels da tela) contam como livres.
@@ -221,5 +229,20 @@ mod tests {
         let u = used(&px, w, h, 0, 0);
         assert!(u[100] && u[119] && !u[99] && !u[120]);
         assert!(used(&px, w, h, 90, 130).iter().all(|u| !u));
+    }
+
+    #[test]
+    fn picks_the_players_window() {
+        let front = |titles: &[&str], track: &str| {
+            let all: Vec<_> = titles.iter().enumerate().map(|(i, t)| (HWND((i + 1) as _), t.to_string())).collect();
+            pick(&all, track).map(|h| h.0 as usize)
+        };
+        let (mail, wiki, app, tab) = ("Inbox - Google Chrome", "Neon River - Wikipedia - Google Chrome", "YouTube Music - Neon River | YouTube Music", "Neon River - YouTube - Google Chrome");
+        assert_eq!(front(&[mail, wiki, app], "Neon River"), Some(3));
+        assert_eq!(front(&[mail, app, tab], "Another Song"), Some(2));
+        assert_eq!(front(&["YouTube Music - Google Chrome", tab], "Neon River"), Some(2)); // a video in a plain YouTube tab
+        assert_eq!(front(&[mail, app], "in"), Some(2)); // too short to tell windows apart
+        assert_eq!(front(&[mail, wiki], ""), Some(1));
+        assert_eq!(front(&[], "Neon River"), None);
     }
 }

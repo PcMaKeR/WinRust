@@ -85,7 +85,8 @@ fn widget_install(src: &Path) {
         let _ = fs::create_dir_all(exe.parent().unwrap());
         let mods = ra.join(r"WinRust\mods");
         let _ = fs::create_dir_all(&mods);
-        let _ = fs::write(mods.join("view-bar-spotify.txt"), include_str!("../../mods/view-bar-spotify.txt"));
+        let text = if i18n::lang() == i18n::Lang::Tr { include_str!("../../plugins/view-bar-spotify/view-bar-spotify.tr.txt") } else { include_str!("../../mods/view-bar-spotify.txt") };
+        let _ = fs::write(mods.join("view-bar-spotify.txt"), text);
         let wa = la.join(r"Microsoft\WindowsApps");
         let _ = fs::create_dir_all(&wa);
         let _ = fs::write(wa.join("viewbar.cmd"), format!("@echo off\r\nrem View Bar Spotify\r\nset \"how=\"\r\nif /i \"%~1\"==\"off\" set \"how=--close\"\r\nstart \"\" \"{}\" %how%\r\n", exe.display()));

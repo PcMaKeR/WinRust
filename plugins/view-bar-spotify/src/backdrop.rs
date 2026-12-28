@@ -1,7 +1,7 @@
 //! Fundo 3D atras dos icones, num processo proprio ("--fundo"): so ele usa a placa de video, e a memoria volta quando e desligado.
 //! Duas janelas dentro da area de trabalho: a cena, do tamanho do monitor, e uma invisivel sobre o painel, que recebe o mouse
 //! (o WinRust entrega cliques a janelas menores que o monitor e deixa o resto para os icones).
-use crate::{app::ask_name, clip::*, design::*, gpu::*, log, media::{self, Do}, mirror::{Mirror, main_dpi}, scene::{Cover, Scene}, settings, t, volume};
+use crate::{app::ask_name, clip::*, design::*, gpu::*, log, media::{self, Do}, mirror::{Mirror, VIDEO, main_dpi}, percent, scene::{Cover, Scene}, settings, t, volume};
 use std::{cell::RefCell, time::{Duration, Instant}};
 use windows::{Win32::{Foundation::*, Graphics::{DirectComposition::IDCompositionTarget, Gdi::*}, System::{LibraryLoader::GetModuleHandleW, StationsAndDesktops::*, Threading::*}, UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*}}, core::*};
 
@@ -109,8 +109,8 @@ impl Back {
                 if had != self.scene.has_panel() { self.place_mouse() }
                 self.show_clip();
             }
-            WM_VOLUME => self.scene.toast(if lp.0 < 0 { t("No audio", "Sem áudio").into() } else { format!("Volume {:.0}%", lp.0 as f64 / 10.0) }),
-            WM_TEST => self.test(*unsafe { Box::from_raw(lp.0 as *mut String) }),
+            WM_VOLUME => self.scene.toast(if lp.0 < 0 { t("No audio", "Sem áudio").into() } else { format!("{}{}", t("Volume ", "Volume "), percent(lp.0 as f64 / 10.0)) }),
+            WM_TEST if media::testing() => self.test(*unsafe { Box::from_raw(lp.0 as *mut String) }),
             WM_MOUSEACTIVATE => return Some(LRESULT(MA_NOACTIVATE as isize)), // nao tira o foco do programa em uso
             WM_SETCURSOR => { unsafe { SetCursor(LoadCursorW(None, if self.hand { IDC_HAND } else { IDC_ARROW }).ok()); } return Some(LRESULT(1)) }
             WM_MOUSEMOVE => {
@@ -169,7 +169,7 @@ impl Back {
     /// O clipe inteiro, se o Spotify estiver mostrando o video; senao a previa, se houver. Pausa junto com a musica e quando ninguem ve.
     fn show_clip(&mut self) {
         let m = media::snap();
-        let want = self.design.clip && self.motion != Motion::Still && m.id.is_some() && m.spotify();
+        let want = VIDEO && self.design.clip && self.motion != Motion::Still && m.id.is_some();
         self.mirror.set(want, want && !self.covered && (m.playing || self.mirror.on())); // em pausa nao procura: varrer o Spotify custa caro
         if self.covered { return }
         if m.track != self.track { (self.track, self.since) = (m.track, Instant::now()) }

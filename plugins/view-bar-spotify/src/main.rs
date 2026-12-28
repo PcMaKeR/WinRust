@@ -1,15 +1,24 @@
 //! View Bar Spotify, por jefimdev: o que esta tocando, dentro da barra do WinRust.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-mod app; mod backdrop; mod bars; mod clip; mod cover; mod customize; mod design; mod gfx; mod gpu; mod hotkeys; mod media; mod mirror; mod scene; mod settings; mod theme; mod title; mod volume; mod widget;
+mod app; mod backdrop; mod bars; mod clip; mod cover; mod customize; mod design; mod gfx; mod gpu; mod hotkeys; mod media; mod mirror; mod scene; mod settings; mod theme; mod title; mod tr; mod volume; mod widget;
 
 use std::{io::Write, sync::OnceLock};
 use windows::{Win32::{Globalization::GetUserDefaultUILanguage, System::Threading::*, UI::HiDpi::*}, core::*};
 
-/// Portugues quando o Windows esta em portugues; ingles no resto.
+/// Portugues, turco (tr.rs) ou, no resto, ingles.
 pub fn t<'a>(en: &'a str, pt: &'a str) -> &'a str {
-    static PT: OnceLock<bool> = OnceLock::new();
-    if *PT.get_or_init(|| unsafe { GetUserDefaultUILanguage() } & 0x3FF == 0x16) { pt } else { en }
+    static LANG: OnceLock<String> = OnceLock::new();
+    match LANG.get_or_init(|| lang(&theme::read("lang.txt"), unsafe { GetUserDefaultUILanguage() })).as_str() {
+        "pt" => pt,
+        "tr" => tr::TR.iter().find(|p| p.0 == en).map_or(en, |p| p.1),
+        _ => en,
+    }
 }
+/// The same rule as WinRust: its lang.txt, else the language of Windows.
+fn lang(file: &str, windows: u16) -> String { file.get(..2).map_or_else(|| match windows & 0x3FF { 0x16 => "pt", 0x1F => "tr", _ => "en" }.into(), str::to_lowercase) }
+
+/// "50%"; Turkish puts the sign first.
+pub fn percent(v: f64) -> String { t("{}%", "{}%").replace("{}", &format!("{v:.0}")) }
 
 /// errors.log ao lado do programa, no maximo uns 64 KB. So o lugar do erro, nunca nome de musica ou de pasta.
 pub fn log(text: &str) {

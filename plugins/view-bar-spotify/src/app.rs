@@ -1,5 +1,5 @@
 //! Liga tudo: janelas, avisos do Windows, atalhos e o que cada item do menu faz.
-use crate::{backdrop, bars, cover, customize, design::*, gfx::*, hotkeys, media::{self, Snap}, settings, theme::{self, Rgb, Theme}, volume, widget::*};
+use crate::{backdrop, bars, cover, customize, design::*, gfx::*, hotkeys, media::{self, Snap}, mirror::VIDEO, settings, t, theme::{self, Rgb, Theme}, volume, widget::*};
 use std::{cell::RefCell, process::{Child, Command}, sync::{Arc, atomic::{AtomicIsize, Ordering::Relaxed}}, time::{Duration, Instant}};
 use windows::{Win32::{Foundation::*, Graphics::{Direct2D::*, Gdi::*}, System::{LibraryLoader::GetModuleHandleW, Threading::*}, UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, Shell::ShellExecuteW, WindowsAndMessaging::*}}, core::*};
 
@@ -10,7 +10,7 @@ const WM_PICK: u32 = WM_APP + 4;
 const FRAME: usize = 1;
 const SLOW: usize = 2;
 
-pub struct Icons { pub prev: ID2D1PathGeometry, pub next: ID2D1PathGeometry, pub play: ID2D1PathGeometry, pub pause: ID2D1PathGeometry, pub arrow: ID2D1PathGeometry, pub note: ID2D1PathGeometry, pub logo: [ID2D1PathGeometry; 3], pub shuffle: Option<Text>, pub repeat: Option<Text>, pub once: Option<Text> }
+pub struct Icons { pub prev: ID2D1PathGeometry, pub next: ID2D1PathGeometry, pub play: ID2D1PathGeometry, pub pause: ID2D1PathGeometry, pub arrow: ID2D1PathGeometry, pub note: ID2D1PathGeometry, pub shuffle: Option<Text>, pub repeat: Option<Text>, pub once: Option<Text> }
 
 pub struct App {
     pub gfx: Gfx, pub m: Arc<Snap>, pub theme: Theme, pub accent: Rgb, pub glass: bool, pub font: String, pub icons: Icons, pub ring: Option<ID2D1Bitmap>,
@@ -50,7 +50,6 @@ impl App {
             prev: p("M0,0 H1.6 V9 H0 Z M9,0 V9 L2.4,4.5 Z")?, next: p("M0,0 V9 L6.6,4.5 Z M7.4,0 H9 V9 H7.4 Z")?,
             play: p("M0,0 V11 L9.5,5.5 Z")?, pause: p("M0,0 H3 V11 H0 Z M6,0 H9 V11 H6 Z")?, arrow: p("M0,0 L3.5,3.5 L0,7")?,
             note: p("M7,2 L17,0.5 V13.5 A3,2.6 0 1 1 15,11 V5 L9,6 V16 A3,2.6 0 1 1 7,13.5 Z")?,
-            logo: [p("M4.2,7.2 Q10.5,5.2 16,8.2")?, p("M4.9,10.6 Q10.2,9 14.9,11.5")?, p("M5.5,13.8 Q10,12.5 13.8,14.6")?],
             shuffle: sign("\u{E8B1}"), repeat: sign("\u{E8EE}"), once: sign("\u{E8ED}"),
         };
         let mut a = App { gfx: g, m: Default::default(), theme: Theme::default(), accent: Rgb(0, 0, 0), glass: false, font: String::new(), icons, ring: None, started: Instant::now(), hidden: false, main, wheel: 0, card: Card::new(card).into(), menu: Menu::new(menu, sub).into(), menu_on: false, back: Back::default() };
@@ -96,7 +95,7 @@ impl App {
     pub fn open_card(&mut self, w: usize) { self.card.borrow_mut().owner.replace(w); }
 
     pub fn open_player(&self) {
-        if self.m.spotify() { link(w!("spotify:")) } else if let Some(p) = self.m.process() { bars::focus(&p) }
+        if !self.m.process().is_some_and(|p| bars::focus(&p, &self.m.title)) { link(w!("https://music.youtube.com/")) }
     }
 
     fn change_volume(&self, step: f32) {
@@ -132,7 +131,7 @@ fn frame(a: &mut App, all: &mut [Widget]) {
 
 fn make_bars(a: &mut App, all: &mut Vec<Widget>) {
     while all.len() < (1 + bars::others().len()).min(4) {
-        let Ok(h) = window(w!("ViewBarSpotify"), w!("View Bar Spotify"), false) else { return };
+        let Ok(h) = window(w!("ViewBarSpotify"), w!("View Bar Spotify"), false) else { return }; // rusty-lyrics looks for the widget by this class and title
         let mut w = Widget::new(all.len(), h);
         w.on_media(a); // uma barra criada depois ja encontra a musica tocando
         all.push(w);
@@ -153,7 +152,6 @@ fn act(a: &mut App, all: &mut [Widget], owner: usize, what: Act) {
         Act::Motion(m) => { m.save(); a.keep_backdrop(true) }
         Act::Scenery(s) => customize::set_scenery(s),
         Act::Title(t) => t.save(),
-        Act::Clip(on) => settings::set("clipe", if on { None } else { Some("nao") }),
         Act::Custom => customize::open(),
         Act::Reset => all[owner].set_offset(None),
         Act::Quit => unsafe { PostQuitMessage(0) },
@@ -271,11 +269,12 @@ pub fn run() -> Result<()> {
         let main = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("View Bar Spotify main"), WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None)?;
         MAIN.store(main.0 as isize, Relaxed);
         let ask = CreateEventW(None, false, false, &HSTRING::from(ask_name(std::process::id())))?; // o botao direito no painel do fundo 3D pede a janela Personalizar
-        let mut a = App::new(main, window(class, w!("View Bar Spotify card"), false)?, window(class, w!("View Bar Spotify menu"), true)?, window(class, w!("View Bar Spotify submenu"), false)?)?;
+        let name = HSTRING::from(t("YouTube Music bar", "Barra do YouTube Music")); // the menu takes the focus: a screen reader says its title
+        let mut a = App::new(main, window(class, w!("View Bar Spotify card"), false)?, window(class, PCWSTR(name.as_ptr()), true)?, window(class, w!("View Bar Spotify submenu"), false)?)?;
         let mut all = vec![];
         make_bars(&mut a, &mut all);
         a.keep_backdrop(true);
-        if Motion::load() == Motion::Off { std::thread::spawn(crate::mirror::rescue); }
+        if VIDEO && Motion::load() == Motion::Off { std::thread::spawn(crate::mirror::rescue); }
         ALL.set(Some((a, all)));
         hotkeys::start(main);
         let to = main.0 as isize;

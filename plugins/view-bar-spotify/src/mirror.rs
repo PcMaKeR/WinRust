@@ -7,6 +7,9 @@ use crate::{gpu::Gpu, log, media, volume};
 use std::{sync::{Arc, Mutex, mpsc::*}, time::{Duration, Instant}};
 use windows::{Win32::{Foundation::*, Graphics::{DirectComposition::IDCompositionTarget, Dwm::*, Gdi::*}, System::{Com::*, Variant::VARIANT}, UI::{Accessibility::*, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*}}, core::*};
 
+/// Off: the video, its miniplayer and the previews (clip.rs) were made for the Spotify app, and this is the YouTube Music bar.
+pub const VIDEO: bool = false;
+
 /// Janela do Spotify e o lugar do video dentro dela.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Spot { window: isize, x: i32, y: i32, w: i32, h: i32 }
@@ -25,11 +28,11 @@ impl Mirror {
     pub fn new(desktop: HWND, w: i32, h: i32) -> Mirror {
         let shared = Arc::new(Mutex::new(Shared::default()));
         let ((stop, end), (tx, done), s) = (channel(), channel(), shared.clone());
-        std::thread::spawn(move || {
+        if VIDEO { std::thread::spawn(move || {
             unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
             match Finder::new(end, w, h) { Ok(mut f) => f.search(&s), Err(e) => log(&format!("mirror {:?}", e.code())) }
             let _ = tx.send(());
-        });
+        }); }
         Mirror { desktop, w, h, shared, stop: Some(stop), done, video: HWND::default(), over: HWND::default(), target: None, thumb: 0, now: None, light: 0.0 }
     }
 

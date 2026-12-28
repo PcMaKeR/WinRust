@@ -1,6 +1,6 @@
 //! Janela Personalizar: cada mudanca vai para o settings.ini e o fundo 3D aplica na hora.
 //! Desenhada aqui mesmo, no jeito do Windows 11, claro ou escuro; so existe na memoria enquanto esta aberta.
-use crate::{app, design::*, gfx::*, settings, t, theme::Rgb, widget::{SCENERIES, TITLES}};
+use crate::{app, design::*, gfx::*, percent, settings, t, theme::Rgb, widget::{SCENERIES, TITLES}};
 use std::cell::RefCell;
 use windows::{Win32::{Foundation::*, Graphics::{Direct2D::ID2D1PathGeometry, Dwm::*, Gdi::*}, System::{Com::*, DataExchange::*, LibraryLoader::GetModuleHandleW, Memory::*, Ole::CF_UNICODETEXT, Registry::*}, UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, Shell::{Common::COMDLG_FILTERSPEC, *}, WindowsAndMessaging::*}}, core::*};
 
@@ -72,7 +72,7 @@ pub fn open() {
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst.into(), lpszClassName: CLASS, hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(), ..Default::default() });
         let mut room = RECT::default();
         let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut room as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
-        let title = HSTRING::from(t("View Bar Spotify · Customize", "View Bar Spotify · Personalizar"));
+        let title = HSTRING::from(t("YouTube Music bar · Customize", "Barra do YouTube Music · Personalizar"));
         let Ok(h) = CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, &title, WS_OVERLAPPEDWINDOW, room.left, room.top, 100, 100, None, None, Some(inst.into()), None) else { return };
         let (Ok(g), scale) = (Gfx::new(), GetDpiForWindow(h) as f64 / 96.0) else { let _ = DestroyWindow(h); return };
         let dark = dword(w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), w!("AppsUseLightTheme")) == Some(0);
@@ -119,12 +119,6 @@ fn items() -> Vec<Item> {
         i(Num("anel_velocidade", 100, 0, 300), "Ring speed", "Velocidade do anel"),
         i(Write("anel_texto", 60), "Ring text", "Texto do anel"),
         i(Note, "Empty: artist and album", "Vazio: artista e álbum"),
-        i(Head, "Music video", "Clipe da música"),
-        i(Note, "The full video shows here while Spotify plays it: choose Switch to video in Spotify and keep its window open, not minimized. For a sharp picture, Spotify's miniplayer opens by itself and stays out of sight. Otherwise a preview of about 30 seconds plays, from Apple Music, when there is one. With the backdrop on Still, no video plays.", "O clipe inteiro aparece aqui enquanto o Spotify o toca: escolha Mudar para vídeo no Spotify e deixe a janela dele aberta, sem minimizar. Para a imagem ficar nítida, o miniplayer do Spotify abre sozinho e fica fora da vista. Sem isso, entra uma prévia de uns 30 segundos, da Apple Music, quando houver. Com o fundo Parado, nenhum clipe toca."),
-        i(Switch("clipe"), "Show videos", "Mostrar clipes"),
-        i(Num("clipe_escurecer", 72, 0, 90), "Darken", "Escurecer"),
-        i(Num("clipe_cor", 20, 0, 100), "Album color", "Cor da capa"),
-        i(Num("clipe_fumaca", 80, 0, 100), "Edge smoke", "Fumaça nas bordas"),
         i(Head, "Player panel", "Painel do player"),
         i(Switch("painel"), "Show", "Mostrar"),
         i(Num("painel_tamanho", 100, 60, 170), "Size", "Tamanho"),
@@ -135,7 +129,7 @@ fn items() -> Vec<Item> {
         i(Num("relogio_tamanho", 100, 50, 200), "Size", "Tamanho"),
         i(Head, "", ""),
         i(Push(Run::Restore), "Restore defaults", "Restaurar o padrão"),
-        i(Note, "Keeps your background, your picture and whether videos show.", "Mantém o papel de parede, a sua imagem e a escolha de mostrar clipes."),
+        i(Note, "Keeps your background and your picture.", "Mantém o papel de parede e a sua imagem."),
     ]
 }
 
@@ -274,7 +268,7 @@ impl Win {
                         g.border(rc(at - 10.0, mid - 10.0, 20.0, 20.0), 10.0, ink, 0.12);
                         let r = if over || self.drag == Some(i) { 7.0 } else { 6.0 };
                         g.rect(rc(at - r, mid - r, 2.0 * r, 2.0 * r), r, a, 1.0);
-                        let t = g.text(&format!("{v}%"), &self.font, 14.0, false, None, 60.0, 1.0);
+                        let t = g.text(&percent(v as f64), &self.font, 14.0, false, None, 60.0, 1.0);
                         if let Some(l) = &t { g.write(&t, x + w - l.width, mid - l.height() / 2.0, ink, 0.7, true) }
                     }
                     Kind::Switch(key) => { name(g); tick(self.text(key) != "nao") }

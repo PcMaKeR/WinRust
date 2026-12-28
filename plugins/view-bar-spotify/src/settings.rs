@@ -79,7 +79,7 @@ pub fn set_cover_color(on: bool) { set("cor", Some(if on { "capa" } else { "barr
 /// Cartao com a capa grande ao passar o mouse.
 pub fn preview() -> bool { !is("previa", "nao") }
 pub fn set_preview(on: bool) { yes_no("previa", on) }
-/// Mostrar tambem navegadores e outros players; o Spotify tem prioridade.
+/// Mostrar tambem navegadores e outros players; o YouTube Music tem prioridade.
 pub fn others() -> bool { !is("outros", "nao") }
 pub fn set_others(on: bool) { yes_no("outros", on) }
 pub fn hotkeys() -> bool { !is("atalhos", "nao") }
