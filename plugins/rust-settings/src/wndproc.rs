@@ -8,15 +8,34 @@ use windows_sys::Win32::{
     NetworkManagement::WiFi::wlan_notification_acm_connection_complete,
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
+thread_local! {
+    static PAUSED_POLL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 pub(crate) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
+        match msg {
+            WM_DISPLAYCHANGE | WM_DEVICECHANGE | WM_SETTINGCHANGE => frame::forget_rate(),
+            WM_SIZE if !mini::active() && wp as u32 == SIZE_MINIMIZED => {
+                // There may be no final paint to stop the animation thread.
+                // Leave the display rollback countdown and operation timeouts alone.
+                frame::set_animating(hwnd, 60, false);
+                KillTimer(hwnd, 2);
+                PAUSED_POLL.set(true);
+            }
+            WM_SIZE if !mini::active() && PAUSED_POLL.replace(false) => {
+                // Refresh once after restore. The handler restores its 4 s interval.
+                SetTimer(hwnd, 2, 50, None);
+            }
+            _ => {}
+        }
+        if let Some(r) = mini::message(hwnd, msg, wp, lp) { return r; }
         if let Some(r) = chrome::message(hwnd, msg, wp, lp) {
             return r;
         }
         let r = handle(hwnd, msg, wp, lp);
         // everything but a hover, a scroll or a paint may have changed what the rows show
-        let quiet = matches!(msg, WM_PAINT | WM_ERASEBKGND | WM_MOUSEMOVE | WM_MOUSELEAVE | WM_MOUSEWHEEL | WM_SETCURSOR | WM_CTLCOLOREDIT | frame::WM_ANIM_TICK) || (msg == WM_TIMER && wp == 4);
+        let quiet = matches!(msg, WM_PAINT | WM_ERASEBKGND | WM_MOUSEMOVE | WM_MOUSELEAVE | WM_MOUSEWHEEL | WM_SETCURSOR | WM_CTLCOLOREDIT | frame::WM_ANIM_TICK) || (msg == WM_TIMER && (wp == 4 || wp == FILL_TIMER));
         if !quiet {
             stale();
         }
@@ -28,8 +47,13 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         if msg == winrust_common::style::msg() {
             winrust_common::style::reload(); // the style or UI font changed: repaint in it
+            glass::reload_aurora();
             frame(hwnd);
             winrust_common::icons::apply(hwnd, 1);
+            if look::colors::sync() {
+                clamp_scroll(hwnd, 0);
+                fx::FX.with_borrow_mut(|f| f.jump());
+            }
             sync_ui_font_row(hwnd);
             return 0;
         }
@@ -48,6 +72,10 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 0
             }
             WM_ERASEBKGND => 1,
+            winrust_common::fg::WM_FORCE => {
+                winrust_common::fg::take_foreground(hwnd);
+                0
+            }
             overview::WM_SNAP => {
                 overview::take(APP.with_borrow(|a| a.drag.is_some()));
                 InvalidateRect(hwnd, null(), 0);
@@ -61,18 +89,14 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             WM_SIZE | WM_SETTINGCHANGE => {
                 APP.with_borrow_mut(|a| a.pick = None);
                 clamp_scroll(hwnd, 0);
-                let (ed, dpi) = APP.with_borrow(|a| (a.edit, a.dpi));
-                let search = GetDlgItem(hwnd, APP_SEARCH);
-                if ed != 0 || !search.is_null() {
-                    let mut rc: RECT = std::mem::zeroed();
-                    GetClientRect(hwnd, &mut rc);
-                    let (field, e) = if ed != 0 { (ed as HWND, bar(rc.right, rc.bottom, dpi).1) } else { (search, search_rect(rc.right, dpi).1) };
-                    MoveWindow(field, e.left, e.top, e.right - e.left, e.bottom - e.top, 1);
-                }
+                place_edits(hwnd, APP.with_borrow(|a| a.dpi));
                 InvalidateRect(hwnd, null(), 0); // a changed theme repaints in it
                 0
             }
             WM_COMMAND if wp & 0xffff == APP_SEARCH as usize && wp >> 16 == EN_CHANGE as usize && lp != 0 && GetDlgItem(hwnd, APP_SEARCH) == lp as HWND => {
+                if fields::setting_app_search() {
+                    return 0;
+                }
                 let text = edit_text(lp);
                 APP.with_borrow_mut(|a| filter_apps(a, &text));
                 refresh_page(hwnd);
@@ -82,6 +106,7 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 match (wp >> 16) as u32 {
                     EN_CHANGE => {
                         let text = edit_text(lp);
+                        if APP.with_borrow(|a| a.nav_query.is_empty()) { topbar_opts::refresh_index(); }
                         APP.with_borrow_mut(|a| (a.nav_query, a.nav_scroll, a.nav_hover) = (text, 0, None));
                         InvalidateRect(hwnd, null(), 0);
                     }
@@ -123,7 +148,7 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                             if new {
                                 wifi::forget(&prof); // a wrong password is not kept: the next click asks again
                             }
-                            tf!("Не удалось подключиться к «{}»: {}", "Could not connect to \"{}\": {}", ja: "「{}」に接続できませんでした: {}", pt: "Não foi possível conectar a \"{}\": {}", zh: "无法连接到“{}”：{}", es: "No se pudo conectar a «{}»: {}", de: "Verbindung mit „{}“ nicht möglich: {}", fr: "Impossible de se connecter à « {} » : {}", tr: "\"{}\" ağına bağlanılamadı: {}", tw: "無法連線至「{}」：{}", uk: "Не вдалося підключитися до «{}»: {}", ssid, wifi::reason_text(reason))
+                            tf!("Не удалось подключиться к «{}»: {}", "Could not connect to \"{}\": {}", ar: "تعذّر الاتصال بـ\"{}\": {}", ja: "「{}」に接続できませんでした: {}", pt: "Não foi possível conectar a \"{}\": {}", zh: "无法连接到“{}”：{}", es: "No se pudo conectar a «{}»: {}", de: "Verbindung mit „{}“ nicht möglich: {}", fr: "Impossible de se connecter à « {} » : {}", tr: "\"{}\" ağına bağlanılamadı: {}", tw: "無法連線至「{}」：{}", uk: "Не вдалося підключитися до «{}»: {}", pl: "Nie udało się połączyć z „{}”: {}", ssid, wifi::reason_text(reason))
                         });
                         APP.with_borrow_mut(|a| a.msg = m);
                     }
@@ -137,7 +162,24 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 let m = *Box::from_raw(lp as *mut String);
                 APP.with_borrow_mut(|a| a.msg = Some(m));
                 SetTimer(hwnd, MSG_TIMER, MSG_MS, None);
+                wall::lock::sync_row();
                 refresh_page(hwnd);
+                0
+            }
+            netdata::WM_NET => {
+                net_arrived(hwnd);
+                0
+            }
+            // one page a tick: input and painting go on in between
+            WM_TIMER if wp == FILL_TIMER => {
+                let next = APP.with_borrow(|a| (0..a.pages.len()).find(|&i| a.pages[i].rows.is_empty() && i != APPS_PAGE && !a.filled.contains(&i)));
+                match next {
+                    Some(i) => {
+                        APP.with_borrow_mut(|a| a.filled.push(i)); // one that stays empty is not asked again
+                        fill(i);
+                    }
+                    None => _ = KillTimer(hwnd, FILL_TIMER),
+                }
                 0
             }
             WM_REFRESH => {
@@ -145,13 +187,13 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     APP.with_borrow_mut(|a| a.msg = Some(m));
                     SetTimer(hwnd, MSG_TIMER, MSG_MS, None);
                 }
+                wall::lock::sync_row();
                 refresh_page(hwnd);
                 overview::refresh();
                 0
             }
             frame::WM_ANIM_TICK => {
-                frame::ack_tick();
-                InvalidateRect(hwnd, null(), 0);
+                if frame::ack_tick() { InvalidateRect(hwnd, null(), 0); }
                 0
             }
             WM_TIMER if wp == MSG_TIMER => {
@@ -168,7 +210,7 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             WM_TIMER if wp == 3 => {
                 KillTimer(hwnd, 3);
                 if let Some((ssid, ..)) = APP.with_borrow_mut(|a| a.connecting.take()) {
-                    APP.with_borrow_mut(|a| a.msg = Some(tf!("«{}» не ответила за 30 с", "\"{}\" did not answer in 30 s", ja: "「{}」が 30 秒以内に応答しませんでした", pt: "\"{}\" não respondeu em 30 s", zh: "“{}”在 30 s 内未响应", es: "«{}» no respondió en 30 s", de: "„{}“ hat nicht innerhalb von 30 s geantwortet", fr: "« {} » n’a pas répondu en 30 s", tr: "\"{}\" 30 saniyede yanıt vermedi", tw: "「{}」在 30 秒內未回應", uk: "«{}» не відповіла за 30 с", ssid)));
+                    APP.with_borrow_mut(|a| a.msg = Some(tf!("«{}» не ответила за 30 с", "\"{}\" did not answer in 30 s", ar: "لم يستجب \"{}\" خلال 30 ثانية", ja: "「{}」が 30 秒以内に応答しませんでした", pt: "\"{}\" não respondeu em 30 s", zh: "“{}”在 30 s 内未响应", es: "«{}» no respondió en 30 s", de: "„{}“ hat nicht innerhalb von 30 s geantwortet", fr: "« {} » n’a pas répondu en 30 s", tr: "\"{}\" 30 saniyede yanıt vermedi", tw: "「{}」在 30 秒內未回應", uk: "«{}» не відповіла за 30 с", pl: "„{}” nie odpowiada od 30 s", ssid)));
                     InvalidateRect(hwnd, null(), 0);
                 }
                 0
@@ -189,7 +231,7 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
             winrust_common::touch::WM_GESTURE => on_gesture(hwnd, wp, lp),
             WM_TIMER if wp == 2 => on_refresh_timer(hwnd),
-            WM_TIMER => {
+            WM_TIMER if wp == 1 => {
                 // the countdown of an unconfirmed display change: at 0 it goes back by itself
                 if APP.with_borrow_mut(|a| (a.pending > 0).then(|| a.pending -= 1).is_some_and(|_| a.pending == 0)) {
                     finish_confirm(hwnd, false);
@@ -201,20 +243,39 @@ unsafe fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             WM_MOUSEMOVE => on_mousemove(hwnd, lp),
             WM_MOUSELEAVE => {
                 let back = fx::FX.with_borrow_mut(|f| std::mem::take(&mut f.back_hover));
-                let cleared = APP.with_borrow_mut(|a| a.hover.take().is_some() | a.nav_hover.take().is_some());
+                let (cleared, nav) = APP.with_borrow_mut(|a| (a.hover.take().is_some(), a.nav_hover.take().is_some()));
                 if cleared || back {
                     InvalidateRect(hwnd, null(), 0);
+                } else if nav {
+                    let mut rc = RECT::default();
+                    GetClientRect(hwnd, &mut rc);
+                    draw::invalidate_sidebar(hwnd, rc);
                 }
                 0
             }
             WM_LBUTTONUP => on_lbuttonup(hwnd),
+            WM_CAPTURECHANGED => on_capture_lost(hwnd),
             WM_LBUTTONDOWN => on_lbuttondown(hwnd, lp),
             WM_RBUTTONUP => {
                 wifi_menu(hwnd, (lp & 0xFFFF) as i16 as i32, (lp >> 16) as i16 as i32);
                 0
             }
             WM_KEYDOWN => on_keydown(hwnd, wp),
+            // Alt+Left and the back button of a mouse or keyboard go back like Backspace, as in the Settings of Windows
+            WM_SYSKEYDOWN if wp == VK_LEFT as usize => on_keydown(hwnd, VK_BACK as usize),
+            WM_APPCOMMAND if goes_back(lp) => {
+                on_keydown(hwnd, VK_BACK as usize);
+                1
+            }
+            WM_CHAR => { pick_keys::letter(hwnd, wp); 0 }
+            WM_DPICHANGED => display::dpi_changed(hwnd, wp, lp),
+            WM_ASK_DIALOG => {
+                rows::handle_ask_dialog(hwnd);
+                0
+            }
             WM_DESTROY => {
+                rows::drain_ask_dialogs();
+                winrust_common::window_memory::save(hwnd, "settings");
                 frame::shutdown();
                 KillTimer(hwnd, 4);
                 draw::clear_caches();

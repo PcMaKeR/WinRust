@@ -46,13 +46,16 @@ impl App {
                         if lay.cols.get(i - 1).and_then(|&c| cols.get(c)).is_none_or(|c| c.w == 0.0) {
                             continue; // гибкая колонка занимает остаток — тянуть её границу нечего
                         }
-                        if (x - lay.col_x[i]).abs() <= tol {
+                        if lay.border(i).is_some_and(|b| (x - b).abs() <= tol) { // not the border of a column scrolled out of sight
                             return Hit::ColResize(i);
                         }
                     }
-                    return lay.col_x.windows(2).position(|b| x >= b[0] && x < b[1]).map_or(Hit::None, Hit::Header);
+                    return lay.col_at(x).map_or(Hit::None, Hit::Header);
                 }
                 if lay.rows_area.contains(x, y) {
+                    if self.over_hbar(lay, x, y) {
+                        return Hit::HBar;
+                    }
                     let content = ui.rows.len() as f64 * (ROW_H * self.scale).round();
                     if content > lay.rows_area.h() as f64 && x >= lay.rows_area.r - (10.0 * self.scale) as i32 {
                         return Hit::VBar;
@@ -78,14 +81,27 @@ impl App {
     }
 
     pub fn btn_enabled(&self, ui: &Ui, d: &Data, b: Btn) -> bool {
-        let has_sel = ui.sel.is_some();
-        match b {
-            Btn::RunTask | Btn::More => true,
-            Btn::EndTask | Btn::Restart | Btn::Efficiency | Btn::SvcStart | Btn::SvcStop | Btn::StartEnable | Btn::StartDisable | Btn::RuleDelete | Btn::BoostOn | Btn::BoostOff => {
-                let _ = d;
-                has_sel
-            }
+        enabled(ui, d, b)
+    }
+
+    /// The tip of the cell under the mouse: why a process is suspicious, or the whole text of a cell that is cut.
+    fn cell_tip(&self, hwnd: HWND, ui: &Ui, lay: &Lay, row: usize, x: i32) -> Option<String> {
+        let row = ui.rows.get(row)?;
+        let p = lay.col_at(x)?;
+        let c = lay.cols[p];
+        if ui.page == Page::Processes && c == columns(ui.page).len() - 1 && !row.tip.is_empty() {
+            return Some(row.tip.clone());
         }
+        let text = row.cells.get(c).filter(|t| !t.is_empty())?;
+        let need = unsafe {
+            let dc = GetDC(hwnd);
+            let g = G { dc, seen: std::ptr::null_mut(), s: self.scale, th: ui.th, fonts: &self.fonts };
+            let left = if c == 0 { name_x(&g, ui.page, row) } else { g.px(8.0) };
+            let w = left + g.text_w(text, Font::Ui) + g.px(8.0);
+            ReleaseDC(hwnd, dc);
+            w
+        };
+        (need > lay.col_w[p]).then(|| tip_text(text))
     }
 
     // ================= события мыши/клавиатуры =================
@@ -122,7 +138,7 @@ impl App {
             }
         }
         let hit = self.hit_test(&ui, x, y);
-        let mut redraw = hit != ui.hit;
+        let mut redraw = hit != ui.hit || self.hbar_move(&mut ui, x);
         ui.hit = hit;
         if let Some((sy, s0)) = ui.drag {
             if let Some(lay) = ui.lay.clone() {
@@ -138,21 +154,16 @@ impl App {
                 }
             }
         }
-        // подсказка над ячейкой «Подозрительное»: появляется после короткой паузы
+        // подсказка над ячейкой появляется после короткой паузы
         let mut want_tip: Option<(String, (i32, i32))> = None;
         if let (Hit::Row(i), Some(lay)) = (hit, &ui.lay) {
-            if ui.page == Page::Processes {
-                let last = columns(ui.page).len() - 1;
-                if lay.cols.iter().position(|&c| c == last).is_some_and(|p| x >= lay.col_x[p] && x < lay.col_x[p + 1]) {
-                    if let Some(r) = ui.rows.get(i) {
-                        if !r.tip.is_empty() {
-                            want_tip = Some((r.tip.clone(), (x, y)));
-                        }
-                    }
-                }
-            }
+            want_tip = self.cell_tip(hwnd, &ui, lay, i, x).map(|t| (t, (x, y)));
         }
-        if want_tip.is_none() && ui.tip.is_some() {
+        if let (Hit::Button(b), Some(lay)) = (hit, &ui.lay) {
+            let icon_w = (ICON_BTN_W * self.scale).round() as i32;
+            want_tip = lay.buttons.iter().find(|x| x.1 == b && !x.2.is_empty() && x.0.w() <= icon_w).map(|x| (x.2.to_string(), (x.0.l, x.0.b)));
+        }
+        if ui.tip.as_ref().is_some_and(|t| want_tip.as_ref().is_none_or(|w| w.0 != t.0)) {
             ui.tip = None;
             redraw = true;
         }
@@ -197,4 +208,34 @@ impl App {
         self.invalidate();
     }
 
+}
+
+/// A command line can be longer than the window is high.
+pub(super) fn tip_text(s: &str) -> String {
+    match s.char_indices().nth(600) {
+        Some((i, _)) => format!("{}…", &s[..i]),
+        None => s.into(),
+    }
+}
+
+/// Whether a button above the list can be pressed.
+pub(super) fn enabled(ui: &Ui, d: &Data, b: Btn) -> bool {
+    match b {
+        Btn::RunTask | Btn::More => true,
+        Btn::SvcStart | Btn::SvcStop | Btn::StartEnable | Btn::StartDisable => ui.rows.iter().find(|r| Some(&r.key) == ui.sel.as_ref()).is_some_and(|r| applies(d, r, b)),
+        Btn::EndTask | Btn::Restart | Btn::Efficiency | Btn::RuleDelete | Btn::BoostOn | Btn::BoostOff => ui.sel.is_some(),
+    }
+}
+
+/// Whether there is anything to do for these buttons: a running service cannot be started, an enabled entry not enabled.
+pub(super) fn applies(d: &Data, row: &Row, b: Btn) -> bool {
+    let running = row.pids.iter().any(|&p| p != 0);
+    let enabled = d.startup.iter().flatten().find(|s| s.key() == row.key).map(|s| s.enabled);
+    match b {
+        Btn::SvcStart => !running,
+        Btn::SvcStop => running,
+        Btn::StartEnable => enabled == Some(false),
+        Btn::StartDisable => enabled == Some(true),
+        _ => true,
+    }
 }

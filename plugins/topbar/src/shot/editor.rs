@@ -3,7 +3,7 @@ use super::*;
 use super::upload::{is_video};
 
 /// Puts a picture file on the clipboard as a bitmap (which the clipboard then owns).
-pub(super) unsafe fn copy_image(file: &std::path::Path) -> bool {
+pub(crate) unsafe fn copy_image(file: &std::path::Path) -> bool {
     use windows_sys::Win32::Graphics::GdiPlus::{GdipCreateBitmapFromFile, GdipCreateHBITMAPFromBitmap, GdipDisposeImage, GpBitmap};
     use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, SetClipboardData};
     let mut bm: *mut GpBitmap = null_mut();
@@ -29,25 +29,19 @@ pub(super) unsafe fn copy_image(file: &std::path::Path) -> bool {
 }
 
 /// Opens a saved screenshot in the user's session via `--edit` (a bar without admin rights falls back to direct `edit`).
-pub(crate) unsafe fn open_editor(file: &std::path::Path) {
-    // The notice window has WS_EX_NOACTIVATE, so grant foreground permission before launching the editor.
+pub(crate) unsafe fn open_editor(file: &std::path::Path) -> bool {
     AllowSetForegroundWindow(u32::MAX);
     // An elevated bar hands opening to a short-lived `topbar --edit` helper running with the desktop user's token (Store
     // apps cannot activate properly under an elevated one), and never opens it itself: the user's file associations say
     // which program edits a picture, and it would get the bar's admin rights.
     if winrust_common::proc::elevated() {
-        if let Ok(exe) = std::env::current_exe() {
-            winrust_common::launch::executable_args(&exe, &["--edit", &file.to_string_lossy()]);
-        }
-        return;
+        return std::env::current_exe().is_ok_and(|exe| winrust_common::launch::executable_args(&exe, &["--edit", &file.to_string_lossy()]));
     }
     if BAR.load(Relaxed) != 0 {
         let owned = file.to_path_buf();
-        if shared::spawn(move || { unsafe { edit(&owned); } }) {
-            return;
-        }
+        if shared::spawn(move || { unsafe { edit(&owned); } }) { return true; }
     }
-    edit(file);
+    edit(file)
 }
 
 /// Opens a picture for editing: in Snipping Tool (its window is made for marking a screenshot up, copying and sharing

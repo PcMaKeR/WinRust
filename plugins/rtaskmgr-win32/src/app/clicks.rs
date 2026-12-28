@@ -25,7 +25,7 @@ impl App {
                 {
                     let mut ui = self.ui.borrow_mut();
                     if let Some(lay) = &ui.lay {
-                        let w0 = (lay.col_x[i] - lay.col_x[i - 1]) as f64 / self.scale;
+                        let w0 = lay.col_w[i - 1] as f64 / self.scale; // its own width: part of it may be scrolled out of sight
                         ui.col_drag = Some((i, x, w0));
                     }
                 }
@@ -66,6 +66,11 @@ impl App {
                 ui.drag = Some((y, ui.scroll));
                 unsafe { SetCapture(hwnd) };
             }
+            Hit::HBar => {
+                let mut ui = self.ui.borrow_mut();
+                ui.hdrag = Some((x, ui.hscroll));
+                unsafe { SetCapture(hwnd) };
+            }
             Hit::PerfItem(i) => {
                 let kind = perf_kinds(&self.data.borrow()).get(i).copied();
                 if let Some(k) = kind {
@@ -93,7 +98,7 @@ impl App {
                 if toggle {
                     return self.do_act(Act::ToggleSummary);
                 }
-                // clicking an empty spot in the list drops the selection and lets the auto-sort resume
+                // clicking an empty spot in the list drops the selection
                 let mut ui = self.ui.borrow_mut();
                 let in_rows = ui.lay.as_ref().is_some_and(|l| l.rows_area.contains(x, y));
                 if in_rows {
@@ -109,10 +114,11 @@ impl App {
         let mut ui = self.ui.borrow_mut();
         let resized = ui.col_drag.take().is_some();
         let head = ui.head_drag.take();
-        let captured = ui.drag.take().is_some() || resized || head.is_some();
+        let captured = ui.drag.take().is_some() | ui.hdrag.take().is_some() || resized || head.is_some();
         drop(ui); // letting go of the mouse sends WM_CAPTURECHANGED at once
         if captured {
             unsafe { ReleaseCapture() };
+            self.invalidate(); // the scroll bar is thin again
         }
         if let Some(h) = head {
             self.head_up(h);
@@ -136,16 +142,25 @@ impl App {
             self.hit_test(&ui, x, y)
         };
         if self.ui.borrow().page == Page::Performance {
-            let inside = self.ui.borrow().lay.as_ref().is_some_and(|l| l.body.contains(x, y));
+            let (inside, on_sidebar_empty) = self.ui.borrow().lay.as_ref().map_or((false, false), |l| {
+                (l.body.contains(x, y), l.perf_list.contains(x, y) && !matches!(hit, Hit::PerfItem(_)))
+            });
             if inside {
                 if let Hit::PerfItem(i) = hit {
                     let kinds = perf_kinds(&self.data.borrow());
-                    if let Some(k) = kinds.get(i) {
-                        self.ui.borrow_mut().perf_sel = *k;
+                    if let Some(&k) = kinds.get(i) {
+                        let mut ui = self.ui.borrow_mut();
+                        if ui.perf_sel != k {
+                            ui.perf_sel = k;
+                            ui.scroll = 0.0;
+                            ui.drag = None;
+                        }
+                        drop(ui);
+                        self.data.borrow_mut().want_gpu_temp = matches!(k, PerfKind::Gpu(_));
                     }
                     self.invalidate();
                 }
-                let items = self.perf_menu();
+                let items = self.perf_menu(!on_sidebar_empty);
                 self.popup(hwnd, &items, x, y);
             }
             return;
@@ -182,6 +197,9 @@ impl App {
 
 
     pub(super) fn on_button(&self, hwnd: HWND, b: Btn) {
+        if self.ui.borrow().sel.is_some() && !self.btn_enabled(&self.ui.borrow(), &self.data.borrow(), b) {
+            return; // grey; with nothing selected the click says to select a row
+        }
         match b {
             Btn::RunTask => self.do_act(Act::RunTask),
             Btn::EndTask => self.do_act(Act::EndTask),
@@ -210,7 +228,7 @@ impl App {
         match id {
             SettingId::Theme => {
                 let ctl_l = r.r - (200.0 * self.scale) as i32;
-                if x < ctl_l { return; } // the name of the setting, not one of its buttons
+                if x < ctl_l || crate::ui::theme_fixed() { return; } // the name of the setting, not one of its buttons
                 let seg = ((x - ctl_l) / (((200.0 * self.scale) as i32 - (16.0 * self.scale) as i32) / 3).max(1)).clamp(0, 2);
                 self.do_act(Act::SetTheme(seg as u8));
             }

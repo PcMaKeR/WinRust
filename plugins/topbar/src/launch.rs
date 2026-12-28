@@ -48,16 +48,19 @@ pub(super) unsafe fn open_launcher() -> bool {
     true
 }
 
-/// Opens Windows Terminal when its app execution alias exists, falling back to PowerShell.
-pub(crate) unsafe fn open_terminal() {
+fn terminal_target() -> String {
     let wt = std::env::var_os("LOCALAPPDATA")
         .map(|b| PathBuf::from(b).join(r"Microsoft\WindowsApps\wt.exe"))
         .filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| !m.is_dir())); // an app alias: is_file() cannot follow it
-    let target = match wt {
+    match wt {
         Some(p) => p.to_string_lossy().into_owned(),
         None => i18n::launch::system_program("powershell"),
-    };
-    open(&wide(&target));
+    }
+}
+
+/// Opens Windows Terminal when its app execution alias exists, falling back to PowerShell.
+pub(crate) unsafe fn open_terminal() {
+    open(&wide(&terminal_target()));
 }
 
 pub(super) fn winx_label(&(ru, en, ja, pt, zh, _): &WinX) -> &'static str {
@@ -85,7 +88,7 @@ pub(super) fn winx_flipped(hidden: &str, to: &str) -> String {
 
 pub(super) fn winx_flip(to: &str) {
     let text = winx_flipped(&winx_hidden(), to);
-    let _ = i18n::launch::as_user(|| std::fs::write(winx_file(), text));
+    let _ = i18n::launch::as_plain_user(|| std::fs::write(winx_file(), text));
 }
 
 /// The items the Win+X menu shows, each with its letter; true = a divider above: the first power item under the tools.
@@ -114,8 +117,8 @@ pub(super) unsafe fn start_menu(cx: i32) {
     for (row, k, line) in winx_items(&winx_hidden(), winrust_common::power::can_hibernate()) {
         let to = row.5;
         let it = match to {
-            "!restart" if update => fly::MItem::new(t!("Обновить и перезагрузить", "Update and restart", tw: "更新並重新啟動", zh: "更新并重启", es: "Actualizar y reiniciar", uk: "Оновити та перезавантажити", fr: "Mettre à jour et redémarrer", de: "Aktualisieren und neu starten", tr: "Güncelle ve yeniden başlat")),
-            "!shutdown" if update => fly::MItem::new(t!("Обновить и выключить", "Update and shut down", tw: "更新並關機", zh: "更新并关机", es: "Actualizar y apagar", uk: "Оновити та завершити роботу", fr: "Mettre à jour et arrêter", de: "Aktualisieren und herunterfahren", tr: "Güncelle ve kapat")),
+            "!restart" if update => fly::MItem::new(t!("Обновить и перезагрузить", "Update and restart", ar: "التحديث وإعادة التشغيل", tw: "更新並重新啟動", zh: "更新并重启", es: "Actualizar y reiniciar", uk: "Оновити та перезавантажити", fr: "Mettre à jour et redémarrer", de: "Aktualisieren und neu starten", tr: "Güncelle ve yeniden başlat", pl: "Zaktualizuj i uruchom ponownie")),
+            "!shutdown" if update => fly::MItem::new(t!("Обновить и выключить", "Update and shut down", ar: "التحديث وإيقاف التشغيل", tw: "更新並關機", zh: "更新并关机", es: "Actualizar y apagar", uk: "Оновити та завершити роботу", fr: "Mettre à jour et arrêter", de: "Aktualisieren und herunterfahren", tr: "Güncelle ve kapat", pl: "Zaktualizuj i zamknij system")),
             _ => fly::MItem::new(winx_label(row)),
         };
         items.push(if line { it.sep() } else { it });
@@ -125,7 +128,7 @@ pub(super) unsafe fn start_menu(cx: i32) {
     if items.is_empty() {
         return; // every item is switched off
     }
-    let head = (null_mut(), "\u{E700}", t!("Пуск", "Start", ja: "開始", pt: "Iniciar", zh: "启动", es: "Iniciar", fr: "Démarrer", tr: "Başlat", tw: "開始", uk: "Пуск").to_string(), String::new());
+    let head = (null_mut(), "\u{E700}", t!("Пуск", "Start", ar: "ابدأ", ja: "開始", pt: "Iniciar", zh: "启动", es: "Iniciar", fr: "Démarrer", tr: "Başlat", tw: "開始", uk: "Пуск", de: "Start", pl: "Start").to_string(), String::new());
     fly::menu(cx, Some(head), items, move |i| {
         let Some(&to) = targets.get(i) else { return };
         let quiet = |c: &mut Command| { let _ = c.creation_flags(NO_WINDOW).spawn(); };
@@ -137,18 +140,55 @@ pub(super) unsafe fn start_menu(cx: i32) {
             "!taskview" => keys(&[VK_LWIN, VK_TAB]), // virtual desktops (#83)
             "!lock" => if ask_power(0) { quiet(Command::new("rundll32.exe").args(["user32.dll,LockWorkStation"])) },
             "!sleep" => if ask_power(1) { fly::sleep_now() },
-            "!hibernate" => if ask_power(4) { quiet(Command::new("shutdown").arg("/h")) },
-            "!restart" => if ask_power(2) && !(update && crate::mac::power_with_update(true)) { quiet(Command::new("shutdown").args(winrust_common::power::Action::Restart.shutdown_args().unwrap_or(&["/r", "/t", "0"]))) },
-            "!shutdown" => if ask_power(3) && !(update && crate::mac::power_with_update(false)) { quiet(Command::new("shutdown").args(winrust_common::power::Action::ShutDown.shutdown_args().unwrap_or(&["/s", "/t", "0"]))) },
+            "!hibernate" => if ask_power(4) { let _ = winrust_common::power::shutdown_exe(&["/h"]); },
+            "!restart" => if ask_power(2) && !(update && crate::mac::power_with_update(true)) { let _ = winrust_common::power::Action::Restart.run(); },
+            "!shutdown" => if ask_power(3) && !(update && crate::mac::power_with_update(false)) { let _ = winrust_common::power::Action::ShutDown.run(); },
             _ => open(&wide(to)),
         }
     });
     fly::menu_keys(letters);
 }
 
+pub(crate) fn winrust_settings() -> Option<PathBuf> {
+    Some(program_file(r"rust-settings\rust-settings.exe")).filter(|p| p.is_file())
+}
+/// Redirects "Bar settings" to WinRust Settings' Topbar page when installed; falls back to the built-in window.
+pub(crate) unsafe fn open_bar_settings() {
+    if !winrust_settings().is_some_and(|exe| winrust_common::launch::executable_args(&exe, &["topbar"])) {
+        bar_settings();
+    }
+}
+
 pub(super) unsafe fn open_file_manager(exe: &std::path::Path, new_window: bool) {
     AllowSetForegroundWindow(u32::MAX);
     i18n::files::Target::Default.launch(exe, new_window);
+}
+
+/// True when `rust-explorer`'s `start-dir.txt` holds a user-chosen opening path.
+pub(crate) fn has_custom_start_dir(path: &std::path::Path) -> bool {
+    std::fs::read_to_string(path)
+        .ok()
+        .is_some_and(|s| s.trim_start_matches('\u{feff}').lines().map(str::trim).any(|l| !l.trim_matches('"').trim().is_empty()))
+}
+
+/// Returns `Some(rx)` when Win+E / `APPCOMMAND_LAUNCH_APP1` should launch `rust-explorer` with no path argument
+/// to honor its custom start folder; `None` keeps the traditional This PC target.
+pub(crate) fn files_shortcut_replacement(replacement: Option<PathBuf>, has_custom_start: bool) -> Option<PathBuf> {
+    replacement.filter(|_| has_custom_start)
+}
+
+/// Opens the file manager for Win+E and `APPCOMMAND_LAUNCH_APP1`: honors `rust-explorer`'s custom start folder
+/// when configured, otherwise keeps Windows' traditional This PC target.
+pub(crate) unsafe fn open_files_shortcut() {
+    let custom = std::env::var_os("APPDATA")
+        .filter(|v| !v.is_empty())
+        .map(|a| PathBuf::from(a).join(r"rust-explorer\start-dir.txt"))
+        .is_some_and(|p| has_custom_start_dir(&p));
+    if let Some(rx) = files_shortcut_replacement(i18n::replacement_file_manager(), custom) {
+        open_file_manager(&rx, false);
+    } else {
+        open(&wide(winrust_common::THIS_PC));
+    }
 }
 
 /// Extracts the `APPCOMMAND_*` code from a `WM_APPCOMMAND` / `HSHELL_APPCOMMAND` `lParam`.
@@ -169,9 +209,40 @@ pub(super) unsafe fn handle_appcommand(hwnd: HWND, cmd: u32) -> bool {
         APPCOMMAND_MEDIA_PLAY => { quick::media(4); true }
         APPCOMMAND_MEDIA_PAUSE => { quick::media(5); true }
         APPCOMMAND_LAUNCH_APP2 => { open(&wide("calc.exe")); true }
-        APPCOMMAND_LAUNCH_APP1 => { open(&wide(winrust_common::THIS_PC)); true }
+        APPCOMMAND_LAUNCH_APP1 => { open_files_shortcut(); true }
         APPCOMMAND_LAUNCH_MAIL => { open(&wide("mailto:")); true }
         APPCOMMAND_BROWSER_SEARCH => open_launcher(),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_start_dir_detection_ignores_missing_and_blank_files() {
+        let dir = std::env::temp_dir().join(format!("topbar-start-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("start-dir.txt");
+
+        assert!(!has_custom_start_dir(&file));
+        std::fs::write(&file, "  \r\n\t ").unwrap();
+        assert!(!has_custom_start_dir(&file));
+        std::fs::write(&file, "\u{feff}\"\"\n").unwrap();
+        assert!(!has_custom_start_dir(&file));
+
+        std::fs::write(&file, r"D:\Work").unwrap();
+        assert!(has_custom_start_dir(&file));
+        std::fs::write(&file, winrust_common::THIS_PC).unwrap();
+        assert!(has_custom_start_dir(&file));
+
+        let rx = PathBuf::from(r"C:\Program Files\rust-explorer\rust-explorer.exe");
+        assert_eq!(files_shortcut_replacement(Some(rx.clone()), true), Some(rx.clone()));
+        assert_eq!(files_shortcut_replacement(Some(rx), false), None);
+        assert_eq!(files_shortcut_replacement(None, true), None);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

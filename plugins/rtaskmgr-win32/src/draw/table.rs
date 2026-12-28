@@ -1,10 +1,24 @@
 use crate::{app::*, data::*, model::*, ui::*};
 use super::{NAV_W, ROW_H, agg_text, agg_value, draw_vbar};
 
+fn has_icon(page: Page, row: &Row) -> bool {
+    row.icon_path.is_some() || page == Page::Processes || (page == Page::Users && row.depth > 0)
+}
+
+/// Where the text of the first column starts, from the left edge of its cell: after the arrow of a group and the icon.
+pub fn name_x(g: &G, page: Page, row: &Row) -> i32 {
+    let arrow = if matches!(page, Page::Processes | Page::Users) { g.px(18.0) } else { 0 };
+    let icon = if has_icon(page, row) { g.px(16.0) + g.px(8.0) } else { 0 };
+    g.px(8.0) + g.px(4.0) + row.depth as i32 * g.px(22.0) + arrow + icon
+}
+
 impl App {
     // ---------------- боковая панель ----------------
     pub fn draw_nav(&self, g: &G, ui: &Ui, lay: &Lay) {
         let th = g.th;
+        if !g.shown(lay.nav) {
+            return;
+        }
         g.fill(lay.nav, th.nav);
         g.glyph(lay.nav_toggle, '\u{E700}', th.text, false);
         if ui.hit == Hit::NavToggle {
@@ -32,6 +46,9 @@ impl App {
     // ---------------- шапка страницы ----------------
     pub fn draw_band(&self, g: &G, ui: &Ui, d: &Data, lay: &Lay) {
         let th = g.th;
+        if !g.shown(lay.band) {
+            return;
+        }
         g.fill(lay.band, th.bg);
         g.text(lay.title, page_title(ui.page), Font::Title, th.text);
         if ui.page_has_search() {
@@ -48,7 +65,7 @@ impl App {
             let c = if enabled { th.text } else { th.dim.lerp(th.bg, 0.35) };
             let gr = R::new(r.l + g.px(8.0), r.t, r.l + g.px(30.0), r.b);
             g.glyph(gr, *glyph, if enabled && *btn == Btn::Efficiency { Rgb(48, 209, 88) } else { c }, true);
-            if !label.is_empty() {
+            if r.w() > g.px(ICON_BTN_W) {
                 g.text(R::new(r.l + g.px(32.0), r.t, r.r - g.px(8.0), r.b), label, Font::Ui, c);
             }
         }
@@ -65,9 +82,17 @@ impl App {
 
         // шапка
         let sort = ui.sort_of(page);
-        for (i, &n) in lay.cols.iter().enumerate() {
+        // the first column last and over the others: they slide under it (see `app::hscroll`)
+        g.clip(R::new(lay.pin, lay.header.t, lay.header.r, lay.header.b));
+        for (i, &n) in lay.cols.iter().enumerate().skip(1).chain(lay.cols.iter().enumerate().take(1)) {
+            if i == 0 {
+                g.unclip();
+            }
             let c = &cols[n];
-            let cell = R::new(xs[i], lay.header.t, xs[i + 1], lay.header.b);
+            let cell = R::new(xs[i], lay.header.t, if i == 0 { lay.pin } else { xs[i + 1] }, lay.header.b);
+            if !g.shown(cell) {
+                continue;
+            }
             let fill = c.metric.map(|m| heat(&th, agg_value(d, m), 100.0));
             let hov = ui.hit == Hit::Header(i);
             let back = match fill {
@@ -108,10 +133,9 @@ impl App {
         }
         g.hline(lay.header.l, lay.header.r, lay.header.b - 1, th.border);
         // граница, под которой курсор (или которую тянут): тонкая линия акцентом
-        if let Hit::ColResize(i) = ui.hit {
-            if i < lay.col_x.len() {
-                g.vline(lay.col_x[i] - 1, lay.header.t, lay.header.b, th.accent);
-            }
+        g.unclip();
+        if let Some(x) = match ui.hit { Hit::ColResize(i) => lay.border(i), _ => None } {
+            g.vline(x - 1, lay.header.t, lay.header.b, th.accent);
         }
         // where the dragged column would land
         if let Some(x) = self.drop_line(ui, lay) {
@@ -120,11 +144,16 @@ impl App {
 
         // строки
         let row_h = g.px(ROW_H);
-        g.clip(area);
-        let first = (ui.scroll / row_h as f64).floor().max(0.0) as usize;
-        let last = ((ui.scroll + area.h() as f64) / row_h as f64).ceil() as usize + 1;
-        for (i, row) in ui.rows.iter().enumerate().skip(first).take(last.saturating_sub(first)) {
-            let y = area.t + i as i32 * row_h - ui.scroll as i32;
+        // three times over the rows: what is behind the cells, the columns that slide, then the first column over them
+        for (pass, i) in (0..3).flat_map(|p| looks::rows_shown(ui, area, row_h).map(move |i| (p, i))) {
+            g.clip(match pass { 0 => area, 1 => R::new(lay.pin, area.t, area.r, area.b), _ => R::new(area.l, area.t, lay.pin, area.b) });
+            let (row, y) = (&ui.rows[i], area.t + i as i32 * row_h - ui.scroll as i32);
+            if !g.shown(R::new(area.l, y, area.r, y + row_h)) {
+                continue;
+            }
+            if row.header && pass > 0 {
+                continue;
+            }
             if row.header {
                 // a section heading: the name over the whole row, no cells
                 g.fill(R::new(area.l, y, area.r, y + row_h), th.bg);
@@ -135,10 +164,16 @@ impl App {
             let selected = ui.sel.as_deref() == Some(row.key.as_str());
             let hovered = matches!(ui.hit, Hit::Row(j) | Hit::Chevron(j) if j == i);
             let base = if selected { th.sel } else if hovered { th.hover } else { th.bg };
-            g.fill(R::new(area.l, y, xs[lay.cols.len()].min(area.r), y + row_h), base);
-            for (i, &ci) in lay.cols.iter().enumerate() {
+            if pass == 0 {
+                g.fill(R::new(area.l, y, xs[lay.cols.len()].min(area.r), y + row_h), base);
+                continue;
+            }
+            for (i, &ci) in lay.cols.iter().enumerate().filter(|x| (x.0 == 0) == (pass == 2)) {
                 let c = &cols[ci];
-                let cell = R::new(xs[i], y, xs[i + 1], y + row_h);
+                let cell = R::new(xs[i], y, if i == 0 { lay.pin } else { xs[i + 1] }, y + row_h);
+                if !g.shown(cell) {
+                    continue;
+                }
                 let mut tc = th.text;
                 if let Some(Some((v, scale))) = row.heat.get(ci) {
                     let h = heat(&th, *v, *scale);
@@ -158,13 +193,12 @@ impl App {
                         }
                         x += g.px(18.0);
                     }
-                    if row.icon_path.is_some() || page == Page::Processes || (page == Page::Users && row.depth > 0) {
+                    if has_icon(page, row) {
                         let sz = g.px(16.0);
                         let ico = row.icon_path.as_deref().and_then(|p| d.res.get(p)).map_or(0, |r| r.icon);
                         g.icon(if ico != 0 { ico } else { d.res.generic_icon }, x, y + (row_h - sz) / 2, sz);
-                        x += sz + g.px(8.0);
                     }
-                    g.text(R::new(x, y, inner.r, y + row_h), text, Font::Ui, th.text);
+                    g.text(R::new(cell.l + name_x(g, page, row), y, inner.r, y + row_h), text, Font::Ui, th.text);
                 } else if page == Page::Processes && ci == cols.len() - 1 && row.sev > 0 {
                     let col = match row.sev {
                         3 => th.bad,
@@ -178,7 +212,7 @@ impl App {
                     g.text(inner, text, Font::Ui, tc);
                 }
             }
-            for i in 1..lay.cols.len() {
+            for i in (1..lay.cols.len()).filter(|_| pass == 1) {
                 if cols[lay.cols[i]].metric.is_some() || cols[lay.cols[i - 1]].metric.is_some() {
                     g.vline(xs[i], y, y + row_h, th.border);
                 }
@@ -187,12 +221,14 @@ impl App {
         g.unclip();
 
         if ui.rows.is_empty() {
-            let msg = empty_table_msg(page, d.ticks, &ui.search);
+            let ticks = if page == Page::Startup { u32::from(d.startup.is_some()) } else { d.ticks }; // it has a reading of its own
+            let msg = empty_table_msg(page, ticks, &ui.search);
             g.text_center(R::new(area.l, area.t + g.px(30.0), area.r, area.t + g.px(70.0)), msg, Font::Ui, th.dim);
         }
 
         // полоса прокрутки
         draw_vbar(g, lay.vbar, ui.rows.len() as f64 * row_h as f64, ui.scroll, ui.drag.is_some() || ui.hit == Hit::VBar);
+        crate::app::draw_bar(g, lay, ui.hscroll, ui.hdrag.is_some() || ui.hit == Hit::HBar);
     }
 
     // ---------------- «Что тормозит» ----------------
@@ -200,11 +236,11 @@ impl App {
 
 fn empty_table_msg(page: Page, ticks: u32, search: &str) -> &'static str {
     if !search.is_empty() {
-        t!("Ничего не найдено", "Nothing found", ja: "見つかりません", pt: "Nada encontrado", zh: "未找到任何内容", es: "No se encontró nada", de: "Nichts gefunden", fr: "Aucun résultat", tr: "Bir şey bulunamadı", tw: "找不到任何項目", ko: "검색 결과가 없습니다", uk: "Нічого не знайдено")
-    } else if ticks == 0 && matches!(page, Page::Processes | Page::Users | Page::Details | Page::Services) {
-        t!("Загрузка…", "Loading…", ja: "読み込み中…", pt: "Carregando…", zh: "加载中…", cs: "Načítání…", es: "Cargando…", de: "Wird geladen…", fr: "Chargement…", tr: "Yükleniyor…", tw: "載入中…", ko: "불러오는 중…", uk: "Завантаження…")
+        t!("Ничего не найдено", "Nothing found", ja: "見つかりません", pt: "Nada encontrado", zh: "未找到任何内容", es: "No se encontró nada", de: "Nichts gefunden", fr: "Aucun résultat", tr: "Bir şey bulunamadı", tw: "找不到任何項目", ko: "검색 결과가 없습니다", uk: "Нічого не знайдено", ar: "لم يتم العثور على شيء", pl: "Nic nie znaleziono")
+    } else if ticks == 0 && matches!(page, Page::Processes | Page::Users | Page::Details | Page::Services | Page::Startup) {
+        t!("Загрузка…", "Loading…", ja: "読み込み中…", pt: "Carregando…", zh: "加载中…", cs: "Načítání…", es: "Cargando…", de: "Wird geladen…", fr: "Chargement…", tr: "Yükleniyor…", tw: "載入中…", ko: "불러오는 중…", uk: "Завантаження…", ar: "جارٍ التحميل…", pl: "Ładowanie…")
     } else {
-        t!("Нет данных", "No data", ja: "データなし", pt: "Sem dados", zh: "无数据", es: "Sin datos", de: "Keine Daten", fr: "Aucune donnée", tr: "Veri yok", tw: "無資料", uk: "Немає даних")
+        t!("Нет данных", "No data", ar: "لا توجد بيانات", ja: "データなし", pt: "Sem dados", zh: "无数据", es: "Sin datos", de: "Keine Daten", fr: "Aucune donnée", tr: "Veri yok", tw: "無資料", uk: "Немає даних", pl: "Brak danych")
     }
 }
 
@@ -214,13 +250,13 @@ mod tests {
 
     #[test]
     fn empty_table_msg_shows_loading_only_before_first_tick_on_live_pages() {
-        for page in [Page::Processes, Page::Users, Page::Details, Page::Services] {
+        for page in [Page::Processes, Page::Users, Page::Details, Page::Services, Page::Startup] {
             assert_eq!(empty_table_msg(page, 0, ""), "Загрузка…");
             assert_eq!(empty_table_msg(page, 1, ""), "Нет данных");
             assert_eq!(empty_table_msg(page, 0, "abc"), "Ничего не найдено");
             assert_eq!(empty_table_msg(page, 1, "abc"), "Ничего не найдено");
         }
-        for page in [Page::Startup, Page::History, Page::Rules, Page::Boost] {
+        for page in [Page::History, Page::Rules, Page::Boost] {
             assert_eq!(empty_table_msg(page, 0, ""), "Нет данных");
             assert_eq!(empty_table_msg(page, 1, ""), "Нет данных");
             assert_eq!(empty_table_msg(page, 0, "abc"), "Ничего не найдено");

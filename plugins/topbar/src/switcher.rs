@@ -3,6 +3,7 @@
 
 use super::*;
 
+mod navigation;
 mod load; // the cards' icons and previews, one at a time
 
 thread_local! {
@@ -12,6 +13,7 @@ thread_local! {
     pub(super) static SW_MON: Cell<RECT> = const { Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }) }; // the monitor it is shown on
     pub(super) static SW_CARDS: RefCell<(Vec<RECT>, Vec<Option<thumbs::Thumbnail>>)> = const { RefCell::new((Vec::new(), Vec::new())) }; // card rects, DWM previews
     pub(super) static SW_HOVER: Cell<Option<usize>> = const { Cell::new(None) };
+    pub(super) static SW_ON_X: Cell<bool> = const { Cell::new(false) };
     pub(super) static SW_CLOSE_PRESS: Cell<Option<HWND>> = const { Cell::new(None) };
     // where the pointer was when the cards were laid out: a window appearing under a still pointer gets a WM_MOUSEMOVE,
     // which must not pick the card under it (#183, #116); None once the pointer really moved
@@ -38,11 +40,11 @@ fn per_monitor<W: Copy + PartialEq, M: Copy + PartialEq>(
     target
 }
 
-pub(super) unsafe fn alt_tab(back: bool) {
+pub(super) unsafe fn alt_tab(back: bool, by_row: bool) {
     let sw = SWWND.get();
     if IsWindowVisible(sw) == 0 {
-        let mut v: Vec<HWND> = Vec::new();
-        EnumWindows(Some(collect), &mut v as *mut _ as LPARAM); // z-order: the active window first, then the one before it
+        if by_row { return; } // A queued arrow must not reopen a dismissed switcher.
+        let mut v = alt_tab_windows(); // z-order: the active window first, then the one before it
         let front = GetForegroundWindow(); // one snapshot: the order and the per-monitor pick must agree on the active window
         // per monitor: only the windows on the active window's monitor (the pointer's when the active window is not listed,
         // e.g. the desktop or the bar), shown on that monitor; one window or none too, never another monitor's. A minimized
@@ -96,16 +98,18 @@ pub(super) unsafe fn alt_tab(back: bool) {
         outside_click::watch();
         // Own the foreground until the handoff, even when the cursor was not clipped.
         force_fg(sw);
+        InvalidateRect(sw, null(), 0);
     } else {
-        SW.with_borrow_mut(|(v, i)| *i = if back { (*i + v.len() - 1) % v.len() } else { (*i + 1) % v.len() });
-        switcher_hover::cancel(sw);
+        navigation::step(sw, back, by_row);
     }
-    InvalidateRect(sw, null(), 0);
 }
+
+pub(super) unsafe fn invalidate_sw_cards(sw: HWND, indices: &[Option<usize>]) { SW_CARDS.with_borrow(|(r, _)| thumbs::invalidate_cards(sw, r, indices)); }
 
 /// Sizes the switcher for its windows (centered on its monitor) and puts the live previews on the cards.
 pub(super) unsafe fn sw_layout(sw: HWND) {
     SW_HOVER.set(None);
+    SW_ON_X.set(false);
     let pt = cursor();
     SW_PT.set(Some(pt));
     let mon = SW_MON.get();
@@ -141,8 +145,8 @@ pub(super) unsafe fn sw_remove_window(w: HWND) {
         Some(v.is_empty())
     });
     if empty == Some(true) {
-        alt_done(true);
         SWITCHING.store(false, Relaxed);
+        alt_done(true);
     } else if empty == Some(false) {
         sw_layout(SWWND.get());
         InvalidateRect(SWWND.get(), null(), 0);
@@ -189,7 +193,7 @@ pub(super) unsafe fn toggle_task_grid() {
         alt_done(true);
     } else {
         SWITCHING.store(true, Relaxed);
-        alt_tab(false);
+        alt_tab(false, false);
     }
 }
 
@@ -208,7 +212,9 @@ pub(super) unsafe fn alt_done(cancel: bool) {
         if !cancel && w as isize != FS_WND.get() { FS_LEFT.set(now_ms()); }
         switch_to_card(w);
     }, || { ShowWindow(sw, SW_HIDE); });
+    preview_material::release(sw);
     SW_HOVER.set(None);
+    SW_ON_X.set(false);
     SW_CLOSE_PRESS.set(None);
     load::stop();
     SW_CARDS.with_borrow_mut(|(r, ids)| {
@@ -219,15 +225,7 @@ pub(super) unsafe fn alt_done(cancel: bool) {
     if let Some((c, fg)) = SW_CLIP.take() {
         if GetForegroundWindow() == fg { ClipCursor(&c); }
     }
-}
-
-#[test]
-fn switcher_hands_off_before_hiding() {
-    let order = RefCell::new(Vec::new());
-    handoff(Some(42), |w| order.borrow_mut().push(w), || order.borrow_mut().push(0));
-    assert_eq!(order.take(), [42, 0]);
-    handoff(None::<i32>, |_| unreachable!(), || order.borrow_mut().push(0));
-    assert_eq!(order.take(), [0]);
+    update_remote_fg(GetForegroundWindow());
 }
 
 pub(super) unsafe extern "system" fn sw_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -240,9 +238,11 @@ pub(super) unsafe extern "system" fn sw_proc(hwnd: HWND, msg: u32, wp: WPARAM, l
     let close_shown = |k| SW_HOVER.get() == Some(k) || SW.with_borrow(|(_, i)| *i == k);
     match msg {
         WM_PAINT => SW.with_borrow(|(v, sel)| SW_CARDS.with_borrow(|(r, ids)| thumbs::paint(hwnd, v, r, ids, Some(*sel), SW_HOVER.get()))),
+        WM_ERASEBKGND => return 1,
         thumbs::CARD_ICON_READY => thumbs::take_exe_icons(),
         load::SW_LOAD => load::card(hwnd, wp, lp),
         WM_MOUSEACTIVATE => return MA_NOACTIVATE as isize,
+        WM_ACTIVATE if (wp & 0xffff) == WA_INACTIVE as usize => if SWITCHING.swap(false, Relaxed) && IsWindowVisible(hwnd) != 0 { alt_done(true); },
         WM_MOUSEMOVE => {
             if SW_PT.get().is_some_and(|p| nudged(p, cursor(), sc(10))) {
                 return 0;
@@ -251,19 +251,22 @@ pub(super) unsafe extern "system" fn sw_proc(hwnd: HWND, msg: u32, wp: WPARAM, l
             let mut tme = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
             TrackMouseEvent(&mut tme);
             let hit = at();
-            let hover_changed = SW_HOVER.replace(hit) != hit;
+            let old_hover = SW_HOVER.replace(hit);
             // Hover picking only arms a card here: the selection changes after its dwell (switcher_hover.rs).
             switcher_hover::moved(hwnd, hit, opt(Opt::NoAltHover) == 0);
             // the close box turns red under the pointer: repaint when it enters or leaves it, not only on a new card (#862)
-            thread_local!(static ON_X: Cell<bool> = const { Cell::new(false) });
             let on_x = hit.is_some_and(close_at);
-            if ON_X.replace(on_x) != on_x || hover_changed {
-                InvalidateRect(hwnd, null(), 0);
+            if old_hover != hit {
+                SW_ON_X.set(on_x);
+                invalidate_sw_cards(hwnd, &[old_hover, hit]);
+            } else if SW_ON_X.replace(on_x) != on_x {
+                invalidate_sw_cards(hwnd, &[hit]);
             }
         }
         WM_MOUSELEAVE => {
             switcher_hover::left(hwnd);
-            if SW_HOVER.take().is_some() { InvalidateRect(hwnd, null(), 0); }
+            SW_ON_X.set(false);
+            if let Some(old) = SW_HOVER.take() { invalidate_sw_cards(hwnd, &[Some(old)]); }
         }
         WM_LBUTTONDOWN => {
             let hit = at().filter(|&k| close_at(k) && close_shown(k));
@@ -286,7 +289,7 @@ pub(super) unsafe extern "system" fn sw_proc(hwnd: HWND, msg: u32, wp: WPARAM, l
             }
         }
         WM_MBUTTONUP => { if let Some(k) = at() { alt_close(k); } }
-        WM_MOUSEWHEEL => alt_tab((wp >> 16) as i16 > 0),
+        WM_MOUSEWHEEL => alt_tab((wp >> 16) as i16 > 0, false),
         WM_TIMER if wp == SW_CLIP_TIMER => { ClipCursor(null()); }
         WM_TIMER if wp == switcher_hover::SW_HOVER_TIMER => switcher_hover::fired(hwnd),
         _ => return DefWindowProcW(hwnd, msg, wp, lp),
@@ -296,7 +299,16 @@ pub(super) unsafe extern "system" fn sw_proc(hwnd: HWND, msg: u32, wp: WPARAM, l
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn switcher_hands_off_before_hiding() {
+        let order = RefCell::new(Vec::new());
+        super::handoff(Some(42), |w| order.borrow_mut().push(w), || order.borrow_mut().push(0));
+        assert_eq!(order.take(), [42, 0]);
+        super::handoff(None::<i32>, |_| unreachable!(), || order.borrow_mut().push(0));
+        assert_eq!(order.take(), [0]);
+    }
 
     fn filtered(
         wins: &[u32], foreground: Option<u32>, monitor_of: impl Fn(u32) -> Option<char>, pointer: impl FnOnce() -> Option<char>, on: bool,

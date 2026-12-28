@@ -3,6 +3,11 @@
 // volume, battery and date/time on the right. `--restore` brings the normal taskbar back (used by uninstall).
 #![windows_subsystem = "windows"]
 #![allow(unsafe_op_in_unsafe_fn)]
+// Heap profiling with dhat, gated behind the `dhat` feature so normal builds keep the system allocator.
+// Enables `bench_background_allocs` (see main_tests.rs); run it with `--features dhat`.
+#[cfg(feature = "dhat")]
+#[global_allocator]
+static ALLOC: dhat::Alloc = dhat::Alloc;
 use std::{
     cell::{Cell, RefCell},
     mem::{size_of, zeroed},
@@ -18,16 +23,18 @@ use std::{
 #[macro_use]
 extern crate winrust_common;
 use winrust_common as i18n;
-use winrust_common::style::{Style, card, on_accent, pal, rgb, style, ui_face};
+use winrust_common::style::{Style, card, icon_ink, on_accent, pal, rgb, style, ui_face};
 mod app_icon; // the app-icon size rule, pure so it can be tested on any host
 mod clip;
 mod rec; // screen recording into an MP4 file
 mod icon_contrast;
+mod system_theme;
 mod widgets; // the mods' widgets on the bar
 mod emoji;
 mod hist;
 mod fly;
 mod alt_order; // Alt+Tab order: normal windows before always-on-top overlays
+mod always_on_top; // built-in "Always on top" for any window (#3943)
 mod slider; // the sliders' arithmetic, kept pure so it can be tested without Windows
 mod file_manager;
 mod mac; // the macOS style's dock
@@ -36,13 +43,15 @@ mod fade; // the glass going over from one look to the next, pure
 mod quick;
 mod surface;
 mod tray;
+mod tray_grid; // unified system status icon grid and ink-bound glyph fitting
 mod tray_icon; // the NIF_ICON rule, testable without Windows
 mod link; // the network icon's state: which connection is in use (pure, tested on the host)
 mod status;
 mod devbat; // the battery of connected mice, headsets and controllers
 mod run;
 mod snip; // which capture hotkey the bar owns (pure: host-tested)
-mod shotcfg; // screenshot settings, names, upload arguments (pure: host-tested)
+mod shotcfg; // screenshot settings and names (pure: host-tested)
+mod shotup; // litterbox upload (pure: host-tested)
 mod shot;
 mod lang;
 mod settings;
@@ -53,9 +62,15 @@ mod workarea; // the strip a monitor's bar reserves: pure geometry, testable on 
 mod barmon; // which monitor hosts the main bar (topbar-bar-monitor.txt)
 mod pinmatch; // which pin a window belongs to: pure, testable on the host
 mod start_pins; // Start menu Pinned Start Apps and Pinned Groups: pure, testable on the host
+mod start_prefs; // live Start layout/grouping preferences shared with rust-settings
+mod start_index; // locale-aware first-letter index and navigation arithmetic (pure, tested)
 mod loose; // which loose .exe files rust-search finds become Start rows: pure, testable on the host
 mod dropopen; // what a drop on an app's button does: pure, testable on the host
 mod notif; // notifications under the calendar
+mod notif_activate; // documented app-notification activation and fallbacks
+mod notif_state; // pure deduplication, backoff, batch sizing, and QUNS gating
+mod notif_watch; // event-driven wpndatabase watcher + metadata-only timing log
+mod notify_ui; // unified adaptive theme-aware notification cards
 mod lowbat; // the low battery notice without Explorer: once a level, the rule is pure
 mod quiet; // "Do not disturb"
 mod rem; // reminders of the calendar
@@ -67,6 +82,7 @@ mod soda_music; // the floating taskbar player beside Search
 mod argus; // Argus's taskbar readings, hosted on the bar when its own taskbar is hidden
 mod barmenu; // the bar's right-click menu: which items it has, in what order
 mod arrange; // the Windows 10 arrangements of the menu: cascade, stacked, side by side, and their undo
+mod agent; // Claude Code's hooks, shown in the island
 mod island; // the Dynamic Island: a collapsible pill / notch at the top of the screen
 mod thumbs;
 mod fit;
@@ -100,7 +116,9 @@ mod clock;
 mod appmenu;
 mod launch;
 mod snap;
+mod tiler; // automatic tiling while it is switched on
 mod snap_group;
+mod unsnap; // a snapped window gets its size back when pulled away
 mod snapview; // the drag-to-edge snap's rule and its preview while dragging
 mod winkeys; // Win+arrow keys without Explorer: the snap table and its geometry, pure (host-tested)
 mod jump; // the apps' own jump lists in the right-click menu
@@ -114,6 +132,7 @@ mod bar_click;
 mod bar_proc;
 mod bar_timer;
 mod bar_input;
+mod bar_wheel;
 mod startup;
 mod start_program; // the program Start opens instead of ours
 #[cfg(test)]
@@ -191,7 +210,7 @@ const WINX_TOOLS: [WinX; 17] = [
     ("Управление дисками", "Disk Management", "ディスクの管理", "Gerenciamento de Disco", "磁盘管理", "diskmgmt.msc"),
     ("Управление компьютером", "Computer Management", "コンピューターの管理", "Gerenciamento do Computador", "计算机管理", "compmgmt.msc"),
     ("Терминал", "Terminal", "ターミナル", "Terminal", "终端", "!term"),
-    ("Терминал (Администратор)", "Terminal (Admin)", "ターミナル (管理者)", "Terminal (Administrador)", "终端(管理员)", "!termadmin"),
+    ("Терминал (администратор)", "Terminal (Admin)", "ターミナル (管理者)", "Terminal (Administrador)", "终端 (管理员)", "!termadmin"),
     ("Диспетчер задач", "Task Manager", "タスク マネージャー", "Gerenciador de Tarefas", "任务管理器", "taskmgr.exe"),
     ("Параметры", "Settings", "設定", "Configurações", "设置", "ms-settings:"),
     ("Проводник", "File Explorer", "エクスプローラー", "Explorador de Arquivos", "文件资源管理器", "shell:MyComputerFolder"),
@@ -211,7 +230,15 @@ const WINX_POWER: [WinX; 5] = [
 const WINX_KEYS: [&str; 22] = ["b", "f", "o", "v", "y", "m", "w", "k", "g", "i", "a", "t", "n", "e", "r", "d", "", "", "us", "uh", "ur", "uu"];
 
 fn main() {
+    winrust_common::launch::trust_env();
     winrust_common::crash::log_panics("topbar");
+    #[cfg(feature = "notify-preview")]
+    if std::env::args().nth(1).is_some_and(|a| a == "--notify-preview" || a == "--export-v4" || a == "--export-v5" || a == "--bench-v5")
+        || std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase().contains("notify-preview"))).unwrap_or(false)
+    {
+        notify_ui::preview::run();
+        return;
+    }
     if std::env::args().len() == 1 && winrust_common::launch::leave_job() {
         return; // the bar of an account without admin rights, from its logon task
     }

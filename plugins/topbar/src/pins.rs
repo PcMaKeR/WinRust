@@ -2,7 +2,7 @@
 //! (split out of main.rs; shares its items through `super::*`).
 
 use super::*;
-use winrust_common::launch::as_user;
+use winrust_common::launch::as_plain_user;
 
 
 mod relaunch;
@@ -35,7 +35,8 @@ pub(super) fn unversioned(exe: &str) -> String {
 }
 
 /// A window of `exe` (with AppUserModelID `id`) belongs to a pin of another exe (#198): the same AppUserModelID, a pin of
-/// Squirrel's launcher (`Update.exe --processStart App.exe`) or of an older version folder. All lower-case but `args`.
+/// Squirrel's launcher (`Update.exe --processStart App.exe`), of an older version folder, or of Steam for its own windows.
+/// All lower-case but `args`.
 pub(super) fn pin_of_other_exe(target: &str, args: &str, aumid: &str, exe: &str, id: &str) -> bool {
     if !aumid.is_empty() && aumid == id {
         return true;
@@ -45,19 +46,38 @@ pub(super) fn pin_of_other_exe(target: &str, args: &str, aumid: &str, exe: &str,
         let name = args[at + "--processstart".len()..].trim_start_matches(['=', ' ', '"']).split(['"', ' ']).next().unwrap_or("");
         return !name.is_empty() && exe.strip_prefix(dir).is_some_and(|r| r.starts_with('\\') && r.rsplit('\\').next() == Some(name));
     }
+    // Steam's windows are its browser helper's, deep in its own folder; its games lie elsewhere and stay their own programs
+    if let Some(dir) = target.strip_suffix(r"\steam.exe") {
+        return exe.ends_with(r"\steamwebhelper.exe") && exe.strip_prefix(dir).is_some_and(|r| r.starts_with(r"\bin\"));
+    }
     !exe.is_empty() && unversioned(target) == unversioned(exe)
 }
 
-/// The pin a window of `exe` (with AppUserModelID `id`) belongs to. Pins of one exe (two browser profiles, #132) tell their
-/// windows apart by AppUserModelID; a pin without one stands for a single web app, never for all of them (#508). `external`,
-/// the file manager set in place of ours, uses the file manager's pin when it has none of its own.
-pub(super) fn pin_of(p: &[Pin], exe: &str, id: &str, external: Option<&str>, claimed: &mut Vec<(usize, String)>) -> Option<usize> {
-    let keys = pinmatch::candidates(p.iter().enumerate().filter(|(_, p)| !p.file_manager).map(|(i, p)| (p.target.as_str(), (i, p.aumid.as_str()))), exe, id);
-    if keys.is_empty() {
-        return (0..p.len()).find(|&i| !p[i].file_manager && pin_of_other_exe(&p[i].target, &p[i].args, &p[i].aumid, exe, id))
-            .or_else(|| p.iter().position(|p| p.file_manager && external == Some(exe)));
+/// The pin a window of `exe` (AppUserModelID `id`) joins when no pin is of `exe` itself: one of another exe of the same app,
+/// else, when the user asked for it (`Opt::JoinCopies`), one of another copy of the same program, else the file manager's
+/// for `external`, the one set in place of ours.
+pub(super) fn pin_for_other_exe(p: &[Pin], exe: &str, id: &str, external: Option<&str>) -> Option<usize> {
+    let find = |of: &dyn Fn(&Pin) -> bool| {
+        (0..p.len()).find(|&i| !p[i].file_manager && pinmatch::pin_document(&p[i].target, &p[i].args).is_none() && of(&p[i]))
+    };
+    find(&|p| pin_of_other_exe(&p.target, &p.args, &p.aumid, exe, id)).or_else(|| {
+        // two different app ids are two apps, whatever their files say
+        let copy = |p: &Pin| (id.is_empty() || p.aumid.is_empty()) && pin_of_a_copy(&p.target, exe, |f| unsafe { crate::mac::app_name(f) });
+        if opt(Opt::JoinCopies) != 0 { find(&copy) } else { None }
+    }).or_else(|| p.iter().position(|p| p.file_manager && external == Some(exe)))
+}
+
+/// A window of `exe` belongs to a pin of another copy of the same program (a portable one is pinned, the installed one runs):
+/// same file name, and both files call themselves the same. `name` gives a file's own name, or its bare file name when it
+/// has none; that says nothing, and neither does a host's or a bare Electron's. Paths are lower-case.
+pub(super) fn pin_of_a_copy(target: &str, exe: &str, name: impl Fn(&str) -> String) -> bool {
+    let file = |p: &str| p.rsplit('\\').next().unwrap_or("").to_string();
+    let stem = file(exe);
+    if stem.is_empty() || stem != file(target) || crate::grouping::is_host(exe) || stem == "electron.exe" {
+        return false;
     }
-    pinmatch::pick_pin(&keys, claimed, id)
+    let own = name(exe);
+    !own.is_empty() && own != stem.trim_end_matches(".exe") && own == name(target)
 }
 
 pub(super) fn pin_dir() -> PathBuf {
@@ -77,7 +97,7 @@ fn list_manager(file: &std::path::Path, unpin: bool) -> bool {
     }
     let mut text: String = text.lines().filter(|l| *l != file_manager::UNPINNED).map(|l| format!("{l}\n")).collect();
     if unpin { text.push_str(file_manager::UNPINNED); text.push('\n'); }
-    as_user(|| file.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(file, text).is_ok()).unwrap_or(false)
+    as_plain_user(|| file.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(file, text).is_ok()).unwrap_or(false)
 }
 
 /// Adds an app to the unpinned list, unless the list cannot be read: writing it would forget every other unpinned app.
@@ -85,7 +105,7 @@ fn list_unpinned(file: &std::path::Path, key: &(String, String)) {
     let Ok(mut t) = winrust_common::style::read_or_missing(file) else { return };
     t.push_str(&key_line(key));
     t.push('\n');
-    let _ = as_user(|| std::fs::write(file, t));
+    let _ = as_plain_user(|| std::fs::write(file, t));
 }
 
 pub(super) unsafe fn unpin(i: usize) {
@@ -100,12 +120,12 @@ pub(super) unsafe fn unpin(i: usize) {
     // remembered, or the next start would bring it back from the Windows taskbar's list
     let key = pin_key(&p.lnk);
     if !key.0.is_empty() {
-        let _ = as_user(|| std::fs::create_dir_all(appdata_file("topbar-taskband")));
+        let _ = as_plain_user(|| std::fs::create_dir_all(appdata_file("topbar-taskband")));
         list_unpinned(&unpinned_file(), &key);
     }
     let lnk = PathBuf::from(String::from_utf16_lossy(&p.lnk[..n]));
     if lnk.parent().is_some_and(real_dir) {
-        let _ = as_user(|| std::fs::remove_file(lnk));
+        let _ = as_plain_user(|| std::fs::remove_file(lnk));
     }
     DestroyIcon(p.icon);
 }
@@ -122,7 +142,7 @@ pub(super) unsafe fn lnk_args(lnk: &[u16]) -> String {
     .unwrap_or_default()
 }
 
-/// Writes the shortcut `sl` to `file` with the user's rights: `IPersistFile::Save` would use the bar's own (see `as_user`).
+/// Writes the shortcut `sl` to `file` with the user's rights: `IPersistFile::Save` would use the bar's own (see `as_plain_user`).
 pub(crate) unsafe fn save_lnk(sl: &IShellLinkW, file: &std::path::Path) -> Option<()> {
     use windows::Win32::{System::Com::{IPersistStream, STREAM_SEEK_CUR, STREAM_SEEK_SET}, UI::Shell::SHCreateMemStream};
     let stream = SHCreateMemStream(None)?;
@@ -132,7 +152,7 @@ pub(crate) unsafe fn save_lnk(sl: &IShellLinkW, file: &std::path::Path) -> Optio
     stream.Seek(0, STREAM_SEEK_SET, None).ok()?;
     let mut data = vec![0u8; len as usize];
     stream.Read(data.as_mut_ptr().cast(), data.len() as u32, None).ok().ok()?;
-    as_user(|| std::fs::write(file, data).ok()).flatten()
+    as_plain_user(|| std::fs::write(file, data).ok()).flatten()
 }
 
 /// The pin of a shortcut just put in the pin folder, with the app id it carries, as `load_pin_files` reads it at the next start.
@@ -151,7 +171,7 @@ fn free_pin_file(name: &str) -> Option<PathBuf> {
 fn forget_unpinned(key: &(String, String)) {
     let line = key_line(key);
     if let Ok(t) = std::fs::read_to_string(unpinned_file()) {
-        let _ = as_user(|| std::fs::write(unpinned_file(), t.lines().filter(|l| *l != line).map(|l| format!("{l}\n")).collect::<String>()));
+        let _ = as_plain_user(|| std::fs::write(unpinned_file(), t.lines().filter(|l| *l != line).map(|l| format!("{l}\n")).collect::<String>()));
     }
 }
 
@@ -175,15 +195,15 @@ pub(super) unsafe fn pin_exe(path: &str, args: &str) {
         is_lnk = false;
     }
     let exe = exe.as_str();
-    if exe.is_empty() || PINS.with_borrow(|p| p.iter().any(|p| p.target == exe && p.args == args)) {
+    if exe.is_empty() || PINS.with_borrow(|p| p.iter().any(|p| p.target == exe && p.args.eq_ignore_ascii_case(&args))) {
         return;
     }
-    let stem = std::path::Path::new(if is_lnk { path } else { exe }).file_stem().unwrap_or_default().to_string_lossy().to_string();
+    let stem = std::path::Path::new(if is_lnk || manager.is_none() { path } else { exe }).file_stem().unwrap_or_default().to_string_lossy().to_string();
     let name: String = stem.chars().enumerate().map(|(i, c)| if i == 0 { c.to_ascii_uppercase() } else { c }).collect();
-    let _ = as_user(|| std::fs::create_dir_all(pin_dir()));
+    let _ = as_plain_user(|| std::fs::create_dir_all(pin_dir()));
     let Some(file) = free_pin_file(&name) else { return };
     let lnk = wide(&file.to_string_lossy());
-    let ok = if is_lnk && as_user(|| std::fs::copy(path, &file).is_ok()).unwrap_or(false) {
+    let ok = if is_lnk && as_plain_user(|| std::fs::copy(path, &file).is_ok()).unwrap_or(false) {
         Some(())
     } else {
         (|| -> Option<()> {
@@ -253,9 +273,9 @@ pub(super) unsafe fn drop_files(hwnd: HWND, h: i32, files: Vec<String>) {
             fly::toggle(fly::Kind::Start);
         }
         fly::note(&match added.len() {
-            0 => t!("Уже в «Пуске»", "Already in Start", zh: "已在开始菜单中", es: "Ya está en Inicio", tw: "已釘選到「開始」", uk: "Уже в Пуску", fr: "Déjà dans Démarrer", de: "Bereits in Start", tr: "Zaten Başlat'ta").to_string(),
-            1 => tf!("Добавлено в «Пуск»: {}", "Added to Start: {}", zh: "已添加到开始菜单：{}", es: "Agregado a Inicio: {}", tw: "已將「{}」釘選到「開始」", uk: "Додано до Пуску: {}", fr: "Ajouté à Démarrer : {}", de: "Zu Start hinzugefügt: {}", tr: "Başlat'a eklendi: {}", name(added[0])),
-            n => tf!("Добавлено в «Пуск» элементов: {n}", "Added {n} items to Start", zh: "已将 {n} 项添加到开始菜单", es: "Se agregaron {n} elementos a Inicio", tw: "已將 {n} 個項目釘選到「開始」", uk: "Додано елементів до Пуску: {n}", fr: "{n} éléments ajoutés à Démarrer", de: "{n} Elemente zu Start hinzugefügt", tr: "Başlat'a {n} öğe eklendi"),
+            0 => t!("Уже в «Пуске»", "Already in Start", ar: "موجود في قائمة ابدأ بالفعل", zh: "已在开始菜单中", es: "Ya está en Inicio", tw: "已釘選到「開始」", uk: "Уже в Пуску", fr: "Déjà dans Démarrer", de: "Bereits in Start", tr: "Zaten Başlat'ta", pl: "Już w menu Start").to_string(),
+            1 => tf!("Добавлено в «Пуск»: {}", "Added to Start: {}", ar: "أُضيف إلى قائمة ابدأ: {}", zh: "已添加到开始菜单：{}", es: "Agregado a Inicio: {}", tw: "已將「{}」釘選到「開始」", uk: "Додано до Пуску: {}", fr: "Ajouté à Démarrer : {}", de: "Zu Start hinzugefügt: {}", tr: "Başlat'a eklendi: {}", pl: "Dodano do menu Start: {}", name(added[0])),
+            n => tf!("Добавлено в «Пуск» элементов: {n}", "Added {n} items to Start", ar: "أُضيفت {n} عناصر إلى قائمة ابدأ", zh: "已将 {n} 项添加到开始菜单", es: "Se agregaron {n} elementos a Inicio", tw: "已將 {n} 個項目釘選到「開始」", uk: "Додано елементів до Пуску: {n}", fr: "{n} éléments ajoutés à Démarrer", de: "{n} Elemente zu Start hinzugefügt", tr: "Başlat'a {n} öğe eklendi", pl: "Elementy dodane do menu Start: {n}"),
         });
     } else if let Some((exe, args, manager)) = button_app(h) {
         // the app that starts from here must be allowed to come to the front, the bar never holds the foreground
@@ -293,14 +313,13 @@ mod tests {
     #[test]
     fn another_file_manager_uses_our_pin_until_it_has_its_own() {
         let pin = |target: &str, file_manager| Pin { lnk: vec![], target: target.into(), args: String::new(), aumid: String::new(), icon: null_mut(), file_manager };
-        let (ours, arke, edge) = (r"c:\program files\rust-explorer\rust-explorer.exe", r"c:\program files\arke\arke.exe", r"c:\edge\msedge.exe");
-        let of = |pins: &[Pin], exe: &str, external| pin_of(pins, exe, "", external, &mut vec![]);
+        let (ours, arke, edge) = (r"c:\program files\rust-explorer\rust-explorer.exe", r"c:\arke\app-2.1\arke.exe", r"c:\edge\msedge.exe");
+        let of = |pins: &[Pin], exe: &str, external| pin_for_other_exe(pins, exe, "", external);
         let mut pins = vec![pin(edge, false), pin(ours, true)];
         assert_eq!(of(&pins, arke, Some(arke)), Some(1));
         assert_eq!(of(&pins, arke, None), None); // only one app among others
         assert_eq!(of(&pins, r"c:\windows\notepad.exe", Some(arke)), None);
-        assert_eq!(of(&pins, edge, Some(arke)), Some(0));
-        pins.push(pin(arke, false));
+        pins.push(pin(r"c:\arke\app-2.0\arke.exe", false));
         assert_eq!(of(&pins, arke, Some(arke)), Some(2));
     }
 

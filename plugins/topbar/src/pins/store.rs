@@ -43,7 +43,7 @@ pub(crate) unsafe fn pin_store_app(id: &str) {
         CoTaskMemFree(Some(p.0 as *const _));
         file_name_of(&s)
     }).unwrap_or_default();
-    let _ = as_user(|| std::fs::create_dir_all(pin_dir()));
+    let _ = as_plain_user(|| std::fs::create_dir_all(pin_dir()));
     let Some(file) = free_pin_file(if name.is_empty() { "App" } else { &name }) else { return };
     if write_link(id, &item, &file).is_err() {
         return;

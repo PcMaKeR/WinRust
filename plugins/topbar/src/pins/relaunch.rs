@@ -70,7 +70,7 @@ pub(crate) unsafe fn pin_relaunch(r: &Relaunch) {
     if PINS.with_borrow(|p| p.iter().any(|p| p.aumid.eq_ignore_ascii_case(&r.id))) {
         return;
     }
-    let _ = as_user(|| std::fs::create_dir_all(pin_dir()));
+    let _ = as_plain_user(|| std::fs::create_dir_all(pin_dir()));
     let Some(file) = free_pin_file(&pin_name(&r.name)) else { return };
     if write_link(r, &file).is_err() {
         return;

@@ -7,7 +7,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BLENDFUNCTION, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection,
     DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{ULW_ALPHA, UpdateLayeredWindow};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetLayeredWindowAttributes, ULW_ALPHA, UpdateLayeredWindow};
 
 thread_local! {
     /// Top-level anchor pair for Wallpaper Engine on Windows 10: a `WorkerW` holding a `SHELLDLL_DefView`
@@ -17,17 +17,19 @@ thread_local! {
     static WPE_HOST: Cell<isize> = const { Cell::new(0) };
     static WPE_WALL: Cell<isize> = const { Cell::new(0) };
     pub(super) static WPE_ADOPTED: Cell<isize> = const { Cell::new(0) }; // the wallpaper host reparented under rs-desktop
-    static WPE_CLEAR_TICK: Cell<u32> = const { Cell::new(0) };
+    static WPE_PAINTED_RECT: Cell<Option<(i32, i32, i32, i32)>> = const { Cell::new(None) };
 }
 
 const WS_EX_NOACTIVATE_U: u32 = 0x0800_0000;
 const WS_EX_TRANSPARENT_U: u32 = 0x0000_0020;
+const MIN_WPE_W: i32 = 64;
+const MIN_WPE_H: i32 = 300;
 
 /// Give an anchor a ULW surface made of pure alpha-0 pixels (not just LWA_ALPHA constant alpha). WE's attach code and
 /// window style churn can clear SetLayeredWindowAttributes flags, which turns a plain layered window into an opaque black
 /// sheet; a ULW alpha-0 surface stays invisible unless someone replaces the ULW surface itself.
-unsafe fn paint_wpe_transparent(hwnd: HWND) {
-    if hwnd.is_null() || IsWindow(hwnd) == 0 { return; }
+unsafe fn paint_wpe_transparent(hwnd: HWND) -> bool {
+    if hwnd.is_null() || IsWindow(hwnd) == 0 { return false; }
     let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
     if ex & WS_EX_LAYERED == 0 {
         SetWindowLongW(hwnd, GWL_EXSTYLE, (ex | WS_EX_LAYERED) as i32);
@@ -35,8 +37,8 @@ unsafe fn paint_wpe_transparent(hwnd: HWND) {
     }
     let mut r: RECT = std::mem::zeroed();
     GetWindowRect(hwnd, &mut r);
-    let w = (r.right - r.left).max(64);
-    let h = (r.bottom - r.top).max(300);
+    let w = (r.right - r.left).max(MIN_WPE_W);
+    let h = (r.bottom - r.top).max(MIN_WPE_H);
     let scr = GetDC(ptr::null_mut());
     let dc = CreateCompatibleDC(scr);
     let mut bits: *mut core::ffi::c_void = ptr::null_mut();
@@ -48,6 +50,7 @@ unsafe fn paint_wpe_transparent(hwnd: HWND) {
     bi.bmiHeader.biBitCount = 32;
     bi.bmiHeader.biCompression = BI_RGB;
     let bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0);
+    let mut ok = false;
     if !bmp.is_null() {
         if !bits.is_null() { ptr::write_bytes(bits as *mut u8, 0, (w as usize) * (h as usize) * 4); }
         let old = SelectObject(dc, bmp as _);
@@ -55,25 +58,43 @@ unsafe fn paint_wpe_transparent(hwnd: HWND) {
         let sz = windows_sys::Win32::Foundation::SIZE { cx: w, cy: h };
         let src = POINT { x: 0, y: 0 };
         let bf = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
-        UpdateLayeredWindow(hwnd, scr, &dst, &sz, dc, &src, 0, &bf, ULW_ALPHA);
+        ok = UpdateLayeredWindow(hwnd, scr, &dst, &sz, dc, &src, 0, &bf, ULW_ALPHA) != 0;
         SelectObject(dc, old);
         DeleteObject(bmp as _);
     }
     DeleteDC(dc);
     ReleaseDC(ptr::null_mut(), scr);
+    ok
+}
+
+/// True when an anchor lost its ULW alpha-0 surface (WS_EX_LAYERED cleared, switched to LWA_ALPHA, moved, or resized).
+unsafe fn needs_wpe_transparent(hwnd: HWND) -> bool {
+    if hwnd.is_null() || IsWindow(hwnd) == 0 { return false; }
+    let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+    if ex & WS_EX_LAYERED == 0 { return true; }
+    // GetLayeredWindowAttributes succeeds only when SetLayeredWindowAttributes was used instead of ULW.
+    if GetLayeredWindowAttributes(hwnd, ptr::null_mut(), ptr::null_mut(), ptr::null_mut()) != 0 { return true; }
+    let mut r: RECT = std::mem::zeroed();
+    GetWindowRect(hwnd, &mut r);
+    let cur = (r.left, r.top, (r.right - r.left).max(MIN_WPE_W), (r.bottom - r.top).max(MIN_WPE_H));
+    WPE_PAINTED_RECT.get() != Some(cur)
 }
 
 /// Anchor pair is WS_VISIBLE (so WE's visibility checks and GetWindowRect pass) yet alpha-0 layered +
 /// WS_EX_TRANSPARENT: 100% see-through and click-through on screen until w_wall is folded into rs-desktop.
 unsafe fn place_wpe_pair_bottom(host: HWND, wall: HWND) {
     let (vx, vy, vw, vh) = virt();
-    SetWindowPos(host, HWND_BOTTOM, vx, vy, vw, vh.max(300), SWP_NOACTIVATE);
-    SetWindowPos(wall, HWND_BOTTOM, vx, vy, vw, vh.max(300), SWP_NOACTIVATE);
-    paint_wpe_transparent(host);
-    paint_wpe_transparent(wall);
+    let (w, h) = (vw.max(MIN_WPE_W), vh.max(MIN_WPE_H));
+    SetWindowPos(host, HWND_BOTTOM, vx, vy, vw, h, SWP_NOACTIVATE);
+    SetWindowPos(wall, HWND_BOTTOM, vx, vy, vw, h, SWP_NOACTIVATE);
+    if paint_wpe_transparent(host) && paint_wpe_transparent(wall) {
+        WPE_PAINTED_RECT.set(Some((vx, vy, w, h)));
+    } else {
+        WPE_PAINTED_RECT.set(None);
+    }
     // ULW resets the window rect to psize at dst; re-assert bottom Z order (host then wall -> wall directly below host).
-    SetWindowPos(host, HWND_BOTTOM, vx, vy, vw, vh.max(300), SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    SetWindowPos(wall, HWND_BOTTOM, vx, vy, vw, vh.max(300), SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    SetWindowPos(host, HWND_BOTTOM, vx, vy, vw, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    SetWindowPos(wall, HWND_BOTTOM, vx, vy, vw, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 
 unsafe fn create_wpe_pair() {
@@ -115,14 +136,11 @@ pub(super) unsafe fn ensure_wpe_pair() {
         if !host.is_null() && IsWindow(host) != 0 {
             if GetWindow(host, GW_HWNDNEXT) != wall {
                 place_wpe_pair_bottom(host, wall);
+                return;
             }
-            // Re-assert clear ULW alpha-0 surfaces at most once every 2 s while waiting for adoption, in case WE's attach
-            // code touched layered attributes on the WorkerW pair.
-            let now = windows_sys::Win32::System::SystemInformation::GetTickCount();
-            if now.wrapping_sub(WPE_CLEAR_TICK.get()) > 2000 {
-                WPE_CLEAR_TICK.set(now);
-                paint_wpe_transparent(host);
-                paint_wpe_transparent(wall);
+            // Only re-upload the ULW alpha-0 surface if style/LWA/size actually drifted instead of churning DIBs every 2s.
+            if needs_wpe_transparent(host) || needs_wpe_transparent(wall) {
+                place_wpe_pair_bottom(host, wall);
             }
             return;
         }
@@ -180,22 +198,7 @@ pub(super) unsafe fn layout_wpe_wall(h: HWND, list: HWND) {
     if tl.x != 0 || tl.y != 0 || (wr.right - wr.left) != cw || (wr.bottom - wr.top) != ch {
         SetWindowPos(wall, ptr::null_mut(), 0, 0, cw, ch, SWP_NOZORDER | SWP_NOACTIVATE);
     }
-    // WE's wallpaper renderer child (WPEVideoWallpaper / WPEDesktopCEFWindow ...) fills its host
-    GetWindowRect(wall, &mut wr);
-    let prefix: Vec<u16> = "WPE".encode_utf16().collect();
-    let mut c = GetWindow(wall, GW_CHILD);
-    while !c.is_null() {
-        let mut cls = [0u16; 32];
-        let n = GetClassNameW(c, cls.as_mut_ptr(), 32) as usize;
-        if IsWindowVisible(c) != 0 && cls[..n].starts_with(&prefix) {
-            let mut cr: RECT = std::mem::zeroed();
-            GetWindowRect(c, &mut cr);
-            if (cr.right - cr.left) != cw || (cr.bottom - cr.top) != ch || cr.left != wr.left || cr.top != wr.top {
-                SetWindowPos(c, ptr::null_mut(), 0, 0, cw, ch, SWP_NOZORDER | SWP_NOACTIVATE);
-            }
-        }
-        c = GetWindow(c, GW_HWNDNEXT);
-    }
+    // The windows inside are WE's to place, one per monitor: stretching them over the wall offset every monitor but the first.
 }
 
 /// WndProc of the stand-in SHELLDLL_DefView child under `rs-desktop`. It exists only to catch mouse input over a live
@@ -221,4 +224,27 @@ pub unsafe extern "system" fn defview_proc(h: HWND, m: u32, wp: WPARAM, lp: LPAR
         _ => {}
     }
     DefWindowProcW(h, m, wp, lp)
+}
+
+#[test]
+fn layout_keeps_each_monitors_wallpaper_where_wallpaper_engine_put_it() {
+    unsafe {
+        let inst = GetModuleHandleW(ptr::null());
+        let cls = w("WPETestView");
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(DefWindowProcW), hInstance: inst, lpszClassName: cls.as_ptr(), ..std::mem::zeroed() });
+        let make = |style, x, y, cx, cy, parent| CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE_U, cls.as_ptr(), ptr::null(), style | WS_VISIBLE, x, y, cx, cy, parent, ptr::null_mut(), inst, ptr::null());
+        // off screen, but visible: the layout looks at visible windows only
+        let desktop = make(WS_POPUP, -32000, -32000, 800, 300, ptr::null_mut());
+        let wall = make(WS_CHILD, 0, 0, 64, 64, desktop);
+        let second = make(WS_CHILD, 400, 50, 200, 100, wall); // the wallpaper of a second monitor
+        assert!(!second.is_null());
+        WPE_ADOPTED.set(wall as isize);
+        layout_wpe_wall(desktop, ptr::null_mut());
+        WPE_ADOPTED.set(0);
+        let rect = |c| { let mut r: RECT = std::mem::zeroed(); GetWindowRect(c, &mut r); (r.left + 32000, r.top + 32000, r.right - r.left, r.bottom - r.top) };
+        let (host, view) = (rect(wall), rect(second));
+        DestroyWindow(desktop);
+        assert_eq!(host, (0, 0, 800, 300)); // the host still covers the desktop
+        assert_eq!(view, (400, 50, 200, 100));
+    }
 }

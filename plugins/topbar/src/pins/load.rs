@@ -100,7 +100,7 @@ unsafe fn taskband_links() -> Vec<((String, String), PathBuf)> {
     // every entry starts with the ShellLink header (size 0x4C + the shell link CLSID)
     let starts: Vec<usize> = (0..blob.len().saturating_sub(LINK_SIGNATURE.len())).filter(|&i| blob[i..i + LINK_SIGNATURE.len()] == LINK_SIGNATURE).collect();
     let dir = appdata_file("topbar-taskband");
-    let ready = as_user(|| {
+    let ready = as_plain_user(|| {
         let _ = std::fs::create_dir_all(&dir);
         // copies from an earlier run: a pin removed in Windows since must not linger
         if !real_dir(&dir) {
@@ -119,7 +119,7 @@ unsafe fn taskband_links() -> Vec<((String, String), PathBuf)> {
     let mut out = vec![];
     for (k, &a) in starts.iter().enumerate() {
         let b = starts.get(k + 1).copied().unwrap_or(blob.len());
-        if as_user(|| std::fs::write(&tmp, &blob[a..b]).is_ok()) != Some(true) {
+        if as_plain_user(|| std::fs::write(&tmp, &blob[a..b]).is_ok()) != Some(true) {
             continue;
         }
         let key = pin_key(&wide(&tmp.to_string_lossy()));
@@ -135,7 +135,7 @@ unsafe fn taskband_links() -> Vec<((String, String), PathBuf)> {
             // only into the pin folder it came from: any program of the user can write another path into the list
             if !real.is_file() && in_pin_folder(&real, &pin_dir()) && real_dir(&pin_dir()) {
                 if let Some(bk) = real.file_name().map(|n| appdata_file(r"topbar-taskband\backup").join(n)).filter(|b| b.is_file() && !gone.contains(&key_line(&pin_key(&wide(&b.to_string_lossy()))))) {
-                    as_user(|| copy_pin(&bk, &real));
+                    as_plain_user(|| copy_pin(&bk, &real));
                 }
             }
             let rk = pin_key(&wide(&real.to_string_lossy()));
@@ -149,11 +149,11 @@ unsafe fn taskband_links() -> Vec<((String, String), PathBuf)> {
         let stem: String = base.chars().map(|c| if c.is_alphanumeric() || "._-".contains(c) { c } else { '_' }).take(40).collect();
         let h = key_line(&key).bytes().fold(5381u32, |h, c| h.wrapping_mul(33) ^ c as u32);
         let file = dir.join(format!("{stem}-{h:08x}.lnk"));
-        if as_user(|| std::fs::copy(&tmp, &file).is_ok()) == Some(true) {
+        if as_plain_user(|| std::fs::copy(&tmp, &file).is_ok()) == Some(true) {
             out.push((key, file));
         }
     }
-    let _ = as_user(|| std::fs::remove_file(tmp));
+    let _ = as_plain_user(|| std::fs::remove_file(tmp));
     out
 }
 
@@ -168,7 +168,7 @@ pub(crate) unsafe fn load_pins() {
     files.sort();
     // keep a copy of every pin shortcut, for taskband_links() to restore from (copies of pins removed in Windows are harmless: only a pin Windows still lists is restored)
     let bk = appdata_file(r"topbar-taskband\backup");
-    as_user(|| {
+    as_plain_user(|| {
         let _ = std::fs::create_dir_all(&bk);
         for f in &files {
             if let Some(n) = f.file_name() {
@@ -186,14 +186,14 @@ pub(crate) unsafe fn load_pins() {
     PINS.set(load_pin_files(files, replacement.as_deref(), suppressed));
     // topbar-taskband\pins.log: one line per pin, problems marked, so a blank icon or a dead pin shows up without looking at the bar
     let log: String = PINS.with_borrow(|p| p.iter().map(|x| format!("{}{} | {} {}\n", if x.icon.is_null() { "NO-ICON " } else { "" }, if !x.target.is_empty() && !std::path::Path::new(&x.target).exists() { "MISSING-TARGET" } else { "ok" }, x.target, x.args)).collect());
-    let _ = as_user(|| std::fs::write(appdata_file(r"topbar-taskband\pins.log"), log));
+    let _ = as_plain_user(|| std::fs::write(appdata_file(r"topbar-taskband\pins.log"), log));
     // once: a File Explorer pin for a new install, unless the user's original pin already fills that slot
     let marker = appdata_file("topbar-explorer-pin.txt");
     if let Some(rx) = i18n::file_manager().filter(|_| !marker.exists()) {
         if !suppressed && !PINS.with_borrow(|pins| pins.iter().any(|p| p.file_manager)) {
             pin_exe(&rx.to_string_lossy(), "");
         }
-        let _ = as_user(|| std::fs::write(marker, "1"));
+        let _ = as_plain_user(|| std::fs::write(marker, "1"));
     }
 }
 

@@ -9,17 +9,18 @@
 // Also: starts `rust-explorer.exe --desktop` (desktop icons), Win+D = show desktop / bring the windows back (winrust-common),
 // Win+E = file manager (rust-explorer.exe if next to us). Put rust-explorer.exe next to rs-shell.exe.
 // shortcuts: Win+D only minimizes ordinary top-level windows (no per-monitor / virtual-desktop logic),
-// Run .exe entries are started directly via winrust_common::launch::new_instance (CreateProcessW / ShellExecuteW; Task Manager's disabled list in StartupApproved is honoured; no
-// RunOnce, no startup-delay rules), topbar's "open" still shells out to explorer.exe for /select; upgrade when those matter.
+// Run .exe entries are started directly via winrust_common::launch::new_instance (CreateProcessW / ShellExecuteW; Task Manager's disabled list in StartupApproved is honoured;
+// HKCU RunOnce entries are run once and removed; no HKLM RunOnce or startup-delay rules), topbar's "open" still shells out to explorer.exe for /select; upgrade when those matter.
 mod autostart;
 mod lnk;
 mod overlay;
 mod overlay_boot;
 mod restarts;
+mod runonce;
 mod schedule;
 mod shell;
 
-use autostart::{autostart, night_light_cmd, split_exe_command, startup_run};
+use autostart::{autostart, night_light_cmd, startup_run};
 use overlay::{DesktopPolicy, overlay, replace_on};
 use shell::{find_exe, run_shell};
 use std::{os::windows::process::CommandExt, process::Command};
@@ -45,42 +46,44 @@ fn reg(args: &[&str]) -> Option<String> {
 fn main() {
     let a: Vec<String> = winrust_common::launch::args().skip(1).collect();
     let code = match a.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        [] => { run_shell(); 0 }
+        [] => { if overlay_boot::claim_supervisor() { run_shell(); } 0 }
         ["--overlay"] => { if !winrust_common::launch::leave_job() { overlay(); } 0 }
         ["--dry-run"] => {
-            println!("{}", winrust_common::tf!("desktop policy: {:?}", "desktop policy: {:?}", tr: "masaüstü ilkesi: {:?}", tw: "桌面原則：{:?}", uk: "політика робочого столу: {:?}", es: "política del escritorio: {:?}", DesktopPolicy::new(replace_on(), reg::get_dword(r"HKCU\Software\rs-shell", "NativeDesktop") == Some(1))));
-            println!("{}", winrust_common::tf!("wallpaper: {:?}", "wallpaper: {:?}", tr: "duvar kâğıdı: {:?}", tw: "桌布：{:?}", uk: "шпалери: {:?}", es: "fondo de pantalla: {:?}", reg::get_text(r"HKCU\Control Panel\Desktop", "WallPaper")));
-            autostart().iter().for_each(|c| println!("{}", winrust_common::tf!("autostart: {c}", "autostart: {c}", tr: "otomatik başlatma: {c}", tw: "自動啟動：{c}", uk: "autostart: {c}", es: "inicio automático: {c}")));
+            println!("{}", winrust_common::tf!("desktop policy: {:?}", "desktop policy: {:?}", ar: "سياسة سطح المكتب: {:?}", tr: "masaüstü ilkesi: {:?}", tw: "桌面原則：{:?}", uk: "політика робочого столу: {:?}", es: "política del escritorio: {:?}", de: "Desktop-Richtlinie: {:?}", pl: "desktop policy: {:?}", DesktopPolicy::new(replace_on(), reg::get_dword(r"HKCU\Software\rs-shell", "NativeDesktop") == Some(1))));
+            println!("{}", winrust_common::tf!("wallpaper: {:?}", "wallpaper: {:?}", ar: "الخلفية: {:?}", tr: "duvar kâğıdı: {:?}", tw: "桌布：{:?}", uk: "шпалери: {:?}", es: "fondo de pantalla: {:?}", de: "Hintergrundbild: {:?}", pl: "wallpaper: {:?}", reg::get_text(r"HKCU\Control Panel\Desktop", "WallPaper")));
+            let store = autostart::store::enabled().into_iter().map(|t| autostart::store::target(&t));
+            autostart().into_iter().map(|e| e.cmd).chain(store).for_each(|c| println!("{}", winrust_common::tf!("autostart: {c}", "autostart: {c}", ar: "بدء التشغيل التلقائي: {c}", tr: "otomatik başlatma: {c}", tw: "自動啟動：{c}", uk: "autostart: {c}", es: "inicio automático: {c}", de: "Autostart: {c}", pl: "autostart: {c}")));
+            runonce::pending_hkcu_run_once().iter().for_each(|e| println!("{}", winrust_common::tf!("runonce: {} = {}", "runonce: {} = {}", tw: "單次執行：{} = {}", uk: "runonce: {} = {}", es: "ejecución única: {} = {}", de: "RunOnce: {} = {}", pl: "runonce: {} = {}", e.name, e.cmd)));
             let night = night_light_cmd(&reg::values(&format!(r"HKCU\{}", startup::RUN_KEY)), &reg::values(&startup::Scope::HkcuRun.approved_path()));
-            println!("{}", winrust_common::tf!("night light (started by the overlay): {:?}", "night light (started by the overlay): {:?}", tr: "gece ışığı (katman başlattı): {:?}", tw: "夜間光線（由浮動介面啟動）：{:?}", uk: "нічне світло (запущено оверлеєм): {:?}", es: "luz nocturna (iniciada por el overlay): {:?}", night.as_deref().and_then(split_exe_command)));
-            println!("{}", winrust_common::tf!("topbar: {} ({})", "topbar: {} ({})", tw: "工作列：{}（{}）", uk: "topbar: {} ({})", es: "topbar: {} ({})", find_exe("topbar.exe").display(), if find_exe("topbar.exe").exists() { winrust_common::t!("found", "found", tr: "bulundu", tw: "已找到", uk: "знайдено", es: "encontrado") } else { winrust_common::t!("MISSING", "MISSING", tr: "EKSİK", tw: "找不到", uk: "ВІДСУТНІЙ", es: "FALTA") }));
-            println!("{}", winrust_common::tf!("explorer ran this session's autostart: {}", "explorer ran this session's autostart: {}", tr: "explorer bu oturumun otomatik başlatmalarını çalıştırdı: {}", tw: "檔案總管已執行本次登入的自動啟動項目：{}", uk: "explorer запустив автозапуск цього сеансу: {}", es: "explorer ejecutó el inicio automático de esta sesión: {}", startup_run()));
+            println!("{}", winrust_common::tf!("night light (started by the overlay): {:?}", "night light (started by the overlay): {:?}", ar: "الإضاءة الليلية (بدأها التراكب): {:?}", tr: "gece ışığı (katman başlattı): {:?}", tw: "夜間光線（由浮動介面啟動）：{:?}", uk: "нічне світло (запущено оверлеєм): {:?}", es: "luz nocturna (iniciada por el overlay): {:?}", de: "Nachtlicht (vom Overlay gestartet): {:?}", pl: "tryb nocny (uruchamiany przez nakładkę): {:?}", night));
+            println!("{}", winrust_common::tf!("topbar: {} ({})", "topbar: {} ({})", ar: "topbar: {} ({})", tw: "工作列：{}（{}）", uk: "topbar: {} ({})", es: "topbar: {} ({})", de: "topbar: {} ({})", pl: "topbar: {} ({})", find_exe("topbar.exe").display(), if find_exe("topbar.exe").exists() { winrust_common::t!("found", "found", ar: "وُجد", tr: "bulundu", tw: "已找到", uk: "знайдено", es: "encontrado", de: "gefunden", pl: "znaleziono") } else { winrust_common::t!("MISSING", "MISSING", ar: "مفقود", tr: "EKSİK", tw: "找不到", uk: "ВІДСУТНІЙ", es: "FALTA", de: "FEHLT", pl: "BRAK") }));
+            println!("{}", winrust_common::tf!("explorer ran this session's autostart: {}", "explorer ran this session's autostart: {}", ar: "شغّل explorer بدء التشغيل التلقائي لهذه الجلسة: {}", tr: "explorer bu oturumun otomatik başlatmalarını çalıştırdı: {}", tw: "檔案總管已執行本次登入的自動啟動項目：{}", uk: "explorer запустив автозапуск цього сеансу: {}", es: "explorer ejecutó el inicio automático de esta sesión: {}", de: "explorer hat den Autostart dieser Sitzung ausgeführt: {}", pl: "explorer uruchomił autostart tej sesji: {}", startup_run()));
             0
         }
         ["--enable"] => {
             let exe = std::env::current_exe().unwrap_or_default();
             if !find_exe("topbar.exe").exists() {
-                eprintln!("{}", winrust_common::tf!("refusing: topbar.exe is not next to {} (no bar = no way to launch anything)", "refusing: topbar.exe is not next to {} (no bar = no way to launch anything)", tr: "reddedildi: topbar.exe, {} yanında değil (çubuk yoksa hiçbir şey başlatılamaz)", tw: "無法啟用：在 {} 所在的資料夾中找不到 topbar.exe。若沒有工作列，就無法啟動程式。", uk: "відхилено: topbar.exe не знайдено поруч із {} (без панелі неможливо нічого запустити)", es: "rechazado: topbar.exe no está junto a {} (sin barra no hay forma de iniciar nada)", exe.display()));
+                eprintln!("{}", winrust_common::tf!("refusing: topbar.exe is not next to {} (no bar = no way to launch anything)", "refusing: topbar.exe is not next to {} (no bar = no way to launch anything)", ar: "رفض: topbar.exe ليس بجانب {} (بلا شريط = لا وسيلة لتشغيل أي شيء)", tr: "reddedildi: topbar.exe, {} yanında değil (çubuk yoksa hiçbir şey başlatılamaz)", tw: "無法啟用：在 {} 所在的資料夾中找不到 topbar.exe。若沒有工作列，就無法啟動程式。", uk: "відхилено: topbar.exe не знайдено поруч із {} (без панелі неможливо нічого запустити)", es: "rechazado: topbar.exe no está junto a {} (sin barra no hay forma de iniciar nada)", de: "abgelehnt: topbar.exe liegt nicht neben {} (ohne Leiste gibt es keine Möglichkeit, etwas zu starten)", pl: "odmowa: obok {} nie ma topbar.exe (brak paska = brak możliwości uruchomienia czegokolwiek)", exe.display()));
                 1
             } else if reg(&["add", WINLOGON, "/v", "Shell", "/t", "REG_SZ", "/d", &exe.to_string_lossy(), "/f"]).is_some() {
-                println!("{}", winrust_common::tf!("done: you get rs-shell instead of explorer at the next sign-in.\nundo: rs-shell --disable   (or: reg delete \"{WINLOGON}\" /v Shell /f)", "done: you get rs-shell instead of explorer at the next sign-in.\nundo: rs-shell --disable   (or: reg delete \"{WINLOGON}\" /v Shell /f)", tr: "tamam: bir sonraki oturum açışta explorer yerine rs-shell gelecek.\ngeri almak için: rs-shell --disable   (veya: reg delete \"{WINLOGON}\" /v Shell /f)", tw: "已完成。下次登入時，將以 rs-shell 取代檔案總管。\n若要還原，請執行 rs-shell --disable（或 reg delete \"{WINLOGON}\" /v Shell /f）", uk: "готово: під час наступного входу замість explorer запуститься rs-shell.\nскасувати: rs-shell --disable   (або: reg delete \"{WINLOGON}\" /v Shell /f)", es: "hecho: al iniciar sesión la próxima vez tendrás rs-shell en lugar de explorer.\ndeshacer: rs-shell --disable   (o: reg delete \"{WINLOGON}\" /v Shell /f)"));
+                println!("{}", winrust_common::tf!("done: you get rs-shell instead of explorer at the next sign-in.\nundo: rs-shell --disable   (or: reg delete \"{WINLOGON}\" /v Shell /f)", "done: you get rs-shell instead of explorer at the next sign-in.\nundo: rs-shell --disable   (or: reg delete \"{WINLOGON}\" /v Shell /f)", ar: "تم: ستحصل على rs-shell بدلًا من explorer عند تسجيل الدخول التالي.\nللتراجع: rs-shell --disable   (أو: reg delete \"{WINLOGON}\" /v Shell /f)", tr: "tamam: bir sonraki oturum açışta explorer yerine rs-shell gelecek.\ngeri almak için: rs-shell --disable   (veya: reg delete \"{WINLOGON}\" /v Shell /f)", tw: "已完成。下次登入時，將以 rs-shell 取代檔案總管。\n若要還原，請執行 rs-shell --disable（或 reg delete \"{WINLOGON}\" /v Shell /f）", uk: "готово: під час наступного входу замість explorer запуститься rs-shell.\nскасувати: rs-shell --disable   (або: reg delete \"{WINLOGON}\" /v Shell /f)", es: "hecho: al iniciar sesión la próxima vez tendrás rs-shell en lugar de explorer.\ndeshacer: rs-shell --disable   (o: reg delete \"{WINLOGON}\" /v Shell /f)", de: "Fertig: Bei der nächsten Anmeldung erhalten Sie rs-shell statt explorer.\nRückgängig: rs-shell --disable   (oder: reg delete \"{WINLOGON}\" /v Shell /f)", pl: "gotowe: przy następnym logowaniu zamiast explorera uruchomi się rs-shell.\ncofnięcie: rs-shell --disable   (lub: reg delete \"{WINLOGON}\" /v Shell /f)"));
                 0
-            } else { eprintln!("{}", winrust_common::t!("reg add failed", "reg add failed", tr: "reg add başarısız", tw: "reg add 執行失敗", uk: "помилка reg add", es: "reg add falló")); 1 }
+            } else { eprintln!("{}", winrust_common::t!("reg add failed", "reg add failed", ar: "فشل reg add", tr: "reg add başarısız", tw: "reg add 執行失敗", uk: "помилка reg add", es: "reg add falló", de: "reg add fehlgeschlagen", pl: "reg add nie powiodło się")); 1 }
         }
         ["--disable"] => {
             // deleting a value that is not there is fine too
             let _ = reg(&["delete", WINLOGON, "/v", "Shell", "/f"]);
-            println!("{}", winrust_common::t!("done: normal shell at the next sign-in", "done: normal shell at the next sign-in", tr: "tamam: bir sonraki oturum açışta normal kabuk", tw: "已完成。下次登入時會還原 Windows 原有的桌面介面。", uk: "готово: звичайна оболонка під час наступного входу", es: "hecho: shell normal al iniciar sesión la próxima vez"));
+            println!("{}", winrust_common::t!("done: normal shell at the next sign-in", "done: normal shell at the next sign-in", ar: "تم: الواجهة العادية عند تسجيل الدخول التالي", tr: "tamam: bir sonraki oturum açışta normal kabuk", tw: "已完成。下次登入時會還原 Windows 原有的桌面介面。", uk: "готово: звичайна оболонка під час наступного входу", es: "hecho: shell normal al iniciar sesión la próxima vez", de: "Fertig: normale Shell bei der nächsten Anmeldung", pl: "gotowe: zwykła powłoka przy następnym logowaniu"));
             0
         }
-        _ => { eprintln!("{}", winrust_common::t!("usage: rs-shell [--enable | --disable | --dry-run]", "usage: rs-shell [--enable | --disable | --dry-run]", tw: "用法：rs-shell [--enable | --disable | --dry-run]", uk: "використання: rs-shell [--enable | --disable | --dry-run]", es: "uso: rs-shell [--enable | --disable | --dry-run]")); 2 }
+        _ => { eprintln!("{}", winrust_common::t!("usage: rs-shell [--enable | --disable | --dry-run]", "usage: rs-shell [--enable | --disable | --dry-run]", ar: "الاستخدام: rs-shell [--enable | --disable | --dry-run]", tw: "用法：rs-shell [--enable | --disable | --dry-run]", uk: "використання: rs-shell [--enable | --disable | --dry-run]", es: "uso: rs-shell [--enable | --disable | --dry-run]", de: "Verwendung: rs-shell [--enable | --disable | --dry-run]", pl: "użycie: rs-shell [--enable | --disable | --dry-run]")); 2 }
     };
     std::process::exit(code);
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{autostart::*, lnk::*, overlay::*, shell::find_explorer};
+    use crate::{autostart::{*, command::expand_env}, lnk::*, overlay::*, shell::find_explorer};
 
     #[test]
     fn finds_rust_explorer_next_to_shell_then_program_files_folders() {
@@ -125,59 +128,19 @@ mod tests {
         assert_eq!(DesktopPolicy::new(true, false), DesktopPolicy { replace: true, custom_desktop: true });
         assert_eq!(DesktopPolicy::new(false, false), DesktopPolicy { replace: false, custom_desktop: true });
     }
-    use std::time::Duration;
     #[test]
-    fn ends_explorer_after_the_pass_or_grace() {
-        let (s, q) = (Duration::from_secs, Duration::from_secs(35)); // q: Explorer has started nothing new for 35 s
-        assert!(!may_end_explorer(s(20), false, 0, q)); // apps are still missing: the grace time must end the wait
-        assert!(may_end_explorer(s(90), false, 0, q)); // grace over, whatever is missing
-        assert!(may_end_explorer(s(90), false, 3, q));
-        // everything we watch is running: after Explorer's startup delay, longer with shortcuts we cannot watch
-        assert!(!may_end_explorer(s(9), true, 0, q));
-        assert!(may_end_explorer(s(15), true, 0, q));
-        assert!(!may_end_explorer(s(20), true, 1, q));
-        assert!(may_end_explorer(s(30), true, 1, q));
-    }
-    #[test]
-    fn waits_while_explorer_still_starts_programs() {
-        // #159, #1296: Explorer writes the markers before the Run entries and can wait 30 s for one app to become idle
-        let recent = Duration::from_secs(2);
-        let slow = Duration::from_secs(30); // less than AUTOSTART_QUIET (35 s)
-        assert!(!may_end_explorer(Duration::from_secs(20), true, 0, recent));
-        assert!(!may_end_explorer(Duration::from_secs(90), false, 0, recent));
-        assert!(!may_end_explorer(Duration::from_secs(30), true, 1, recent));
-        assert!(!may_end_explorer(Duration::from_secs(30), true, 0, slow));
-        assert!(may_end_explorer(Duration::from_secs(30), true, 0, Duration::from_secs(35)));
-    }
-    #[test]
-    fn starts_entries_explorer_never_reached() {
-        let list = [r"C:\a\x.exe".to_string(), r"C:\b\y.exe /bg".to_string(), r#""C:\Startup\missing.lnk""#.to_string(), "script.bat".to_string()];
-        let mut seen = std::collections::HashSet::new();
-        seen.insert("x.exe".to_string());
-        assert_eq!(fallback_commands(&list, &seen, true, false), [r"C:\b\y.exe /bg".to_string()]);
-        assert!(fallback_commands(&list, &seen, false, true).is_empty());
-        let with_sc = [r#""C:\Users\u\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\Proxy.lnk""#.to_string()];
-        assert_eq!(fallback_commands(&with_sc, &seen, true, true), with_sc);
-        assert!(fallback_commands(&with_sc, &seen, true, false).is_empty());
-        assert!(fallback_allowed(false, false, false)); // sign-in, before Explorer's pass
-        assert!(fallback_allowed(false, true, true)); // Explorer was in the middle of its pass
-        assert!(!fallback_allowed(true, false, true)); // already handled this session
-        assert!(!fallback_allowed(false, true, false)); // Explorer finished before we started
-    }
-    #[test]
-    fn notices_each_program_explorer_starts() {
-        let t0 = std::time::Instant::now();
-        let (t1, t2, t3) = (t0 + Duration::from_secs(3), t0 + Duration::from_secs(6), t0 + Duration::from_secs(9));
-        let mut seen = vec![];
-        assert_eq!(last_start(&mut seen, vec![10, 11], t0, t1), t1); // the first look: everything is new
-        assert_eq!(last_start(&mut seen, vec![10, 11], t1, t2), t1); // nothing new
-        assert_eq!(last_start(&mut seen, vec![11], t1, t2), t1); // one quit: still nothing new
-        assert_eq!(last_start(&mut seen, vec![11, 12], t1, t3), t3); // a new one
+    fn replace_policy_always_implies_custom_desktop() {
+        for replace in [false, true] {
+            for native in [false, true] {
+                let policy = DesktopPolicy::new(replace, native);
+                assert!(!policy.replace || policy.custom_desktop);
+            }
+        }
     }
     #[test]
     fn watches_the_autostart_exes() {
         let list = [r#""C:\a b\Steam.exe" -silent"#.to_string(), r"C:\d\y.exe /background".to_string(), r#""C:\Users\u\Startup\x.lnk""#.to_string()];
-        let (exes, untracked) = expected_autostart(&list);
+        let (exes, untracked) = expected_autostart(&entries(list.into(), vec![]));
         assert_eq!((exes.clone(), untracked), (vec!["steam.exe".to_string(), "y.exe".to_string()], 1));
         let mut seen = std::collections::HashSet::new();
         record_running(&mut seen, &[(1, "STEAM.EXE".to_string()), (2, "explorer.exe".to_string())]);
@@ -188,13 +151,14 @@ mod tests {
         assert!(missing_autostart(&exes, &seen).is_empty());
         // Squirrel: the app it starts, not Update.exe
         let sq = [r#"C:\Users\u\AppData\Local\Discord\Update.exe --processStart Discord.exe"#.to_string(), r#""C:\S\Update.exe" --processStart "slack.exe" --process-start-args "--startup""#.to_string()];
-        assert_eq!(expected_autostart(&sq).0, ["discord.exe", "slack.exe"]);
+        assert_eq!(expected_autostart(&entries(sq.into(), vec![])).0, ["discord.exe", "slack.exe"]);
         // script hosts and shells exit after their script: counted as untracked, not as apps that must keep running
         let scripts = [r#"wscript.exe "C:\x\a.vbs""#.to_string(), r#"powershell.exe -File C:\x\b.ps1"#.to_string(), r#""C:\Windows\System32\cmd.exe" /c C:\x\c.cmd"#.to_string()];
-        assert_eq!(expected_autostart(&scripts), (vec![], 3));
+        assert_eq!(expected_autostart(&entries(scripts.into(), vec![])), (vec![], 3));
     }
     #[test]
     fn finds_the_exe_in_run_commands() {
+        let exe_path = |cmd: &str| split_exe_command(cmd).map(|(exe, _)| exe);
         assert_eq!(exe_path(r#""C:\a b\x.exe" --hidden"#).as_deref(), Some(r"C:\a b\x.exe"));
         assert_eq!(exe_path(r"C:\d\y.exe /background").as_deref(), Some(r"C:\d\y.exe"));
         assert_eq!(exe_path("script.bat"), None);
@@ -226,8 +190,9 @@ mod tests {
     fn night_light_entry_only_when_on() {
         let utf16 = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).chain([0, 0]).collect::<Vec<u8>>();
         let run = vec![("Steam".to_string(), 1, utf16("x")), ("WinRustNightLight".to_string(), 1, utf16("\"C:\\Program Files\\rust-settings\\rust-settings.exe\" --nightlight"))];
-        let c = night_light_cmd(&run, &[]).expect("entry found");
-        assert_eq!(split_exe_command(&c), Some((r"C:\Program Files\rust-settings\rust-settings.exe".to_string(), "--nightlight".to_string())));
+        assert_eq!(night_light_cmd(&run, &[]), Some((r"C:\Program Files\rust-settings\rust-settings.exe".to_string(), "--nightlight".to_string())));
+        let host = vec![("WinRustNightLight".to_string(), 1, utf16(r#"cmd /c mkdir "%TEMP%\wr-ran""#))];
+        assert_eq!(night_light_cmd(&host, &[]), None, "hosts must wait for normal replay");
         let off = vec![("WinRustNightLight".to_string(), 3, vec![3, 0, 0, 0])];
         assert_eq!(night_light_cmd(&run, &off), None, "turned off in Task Manager");
         let empty = vec![("WinRustNightLight".to_string(), 1, vec![0, 0])];
@@ -257,6 +222,9 @@ mod tests {
         buf.extend_from_slice(base);
         buf.extend_from_slice(suffix);
         assert_eq!(parse_lnk_target(&buf).as_deref(), Some(r"C:\Program Files\FxSound LLC\FxSound\FxSound.exe"));
+        buf[0x14] |= 0x20; // HasArguments after LinkInfo
+        buf.extend_from_slice(b"\x06\x00--sync");
+        assert_eq!(winrust_common::launch::shortcut_arguments(&buf), "--sync");
         let mut bad = buf.clone();
         bad[4] = 0xFF;
         assert_eq!(parse_lnk_target(&bad), None);

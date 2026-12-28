@@ -51,7 +51,7 @@ mod tests {
         let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
         assert_eq!(super::external_target(&d, None), Some(Target::Directory(text(&d))));
         assert_eq!(super::external_target(&d, Some("a.txt".into())), Some(Target::Select(text(&d.join("a.txt")))));
-        assert_eq!(super::external_target(super::THIS_PC.as_ref(), None), Some(Target::Default));
+        for page in [super::THIS_PC, super::HOME] { assert_eq!(super::external_target(page.as_ref(), None), Some(Target::Default)); }
         assert_eq!(super::external_target(&std::env::current_exe().unwrap(), None), None); // an archive is a file
         assert_eq!(super::external_target(r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\phone".as_ref(), None), None);
     }
@@ -198,6 +198,42 @@ mod tests {
         assert_eq!(super::parse_sort("1 0\n"), Some((1, false)));
         assert_eq!(super::parse_sort("3 1"), Some((3, true)));
         assert!(super::parse_sort("9 1").is_none() && super::parse_sort("").is_none());
+    }
+
+    #[test]
+    fn workspace_to_screen_applies_work_area_offset() {
+        let rc = |l, t, r, b| RECT { left: l, top: t, right: r, bottom: b };
+        // Primary with bottom taskbar: workspace origin matches monitor origin
+        let p = super::workspace_to_screen(rc(100, 100, 1100, 800), rc(0, 0, 1920, 1080), rc(0, 0, 1920, 1040));
+        assert_eq!(p.rect(), (100, 100, 1000, 700));
+        // Primary with top taskbar (48 px): shift down by work-area top inset, keep exact size
+        let p = super::workspace_to_screen(rc(100, 0, 1100, 700), rc(0, 0, 1920, 1080), rc(0, 48, 1920, 1080));
+        assert_eq!(p.rect(), (100, 48, 1000, 700));
+        // Secondary monitor to the right with a left bar (60 px)
+        let p = super::workspace_to_screen(rc(1920, 100, 2720, 700), rc(1920, 0, 3840, 1080), rc(1980, 0, 3840, 1080));
+        assert_eq!(p.rect(), (1980, 100, 800, 600));
+        // Secondary monitor to the left (negative coordinates)
+        let p = super::workspace_to_screen(rc(-1800, 50, -1000, 650), rc(-1920, 0, 0, 1080), rc(-1920, 0, 0, 1040));
+        assert_eq!(p.rect(), (-1800, 50, 800, 600));
+    }
+
+    #[test]
+    fn with_restoring_place_restores_flag_across_nesting_and_panic() {
+        assert!(!super::restoring_place());
+        super::with_restoring_place(|| {
+            assert!(super::restoring_place());
+            super::with_restoring_place(|| assert!(super::restoring_place()));
+            assert!(super::restoring_place());
+        });
+        assert!(!super::restoring_place());
+        let panicked = std::panic::catch_unwind(|| {
+            super::with_restoring_place(|| {
+                assert!(super::restoring_place());
+                panic!("unwind check");
+            });
+        });
+        assert!(panicked.is_err());
+        assert!(!super::restoring_place());
     }
 
     #[test]
@@ -513,6 +549,8 @@ mod tests {
         assert_eq!(size_text(2048), "2 KB");
         assert_eq!(size_text(5 << 20), "5.0 MB");
         assert_eq!(size_text(3 << 30), "3.00 GB");
+        assert_eq!(size_text(1023 << 30), "1023.00 GB");
+        assert_eq!(size_text(7 << 38), "1.75 TB");
     }
 
     #[test]

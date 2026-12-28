@@ -125,6 +125,7 @@ pub(in crate::fly) unsafe fn close_pin_group(hw: HWND, commit: bool) {
         cancel_group_rename(hw);
     }
     OPEN_PIN_GROUP.set(None);
+    reset_start_wheel();
 }
 
 pub(in crate::fly) fn char_byte_idx(s: &str, ci: usize) -> usize {
@@ -171,7 +172,7 @@ pub(super) unsafe fn group_rename_hit_char(hw: HWND, title_rc: RECT, buf: &str, 
     best
 }
 
-pub(super) unsafe fn reset_caret_timer(hw: HWND) {
+pub(in crate::fly) unsafe fn reset_caret_timer(hw: HWND) {
     CARET_ON.set(true);
     if !hw.is_null() {
         SetTimer(hw, CARET_TIMER_ID, 530, None);

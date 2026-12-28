@@ -15,7 +15,7 @@ pub enum CompState {
 pub fn component_exe_paths(id: &str) -> Vec<PathBuf> {
     let pf = PathBuf::from(crate::launch::program_files_dir());
     match id {
-        "topbar" => vec![pf.join(r"topbar\topbar.exe"), pf.join(r"topbar\reshell.exe"), pf.join(r"topbar\oxid-settings.exe")],
+        "topbar" => vec![pf.join(r"topbar\topbar.exe"), pf.join(r"topbar\reshell.exe"), pf.join(r"topbar\oxid-settings.exe"), pf.join(r"topbar\rusty-lyrics.exe")],
         "rust-explorer" => vec![pf.join(r"rust-explorer\rs-shell.exe"), pf.join(r"rust-explorer\rust-explorer.exe")],
         "rust-explorer-app" => vec![pf.join(r"winrust-files\rs-files.exe")],
         "rust-search" => vec![pf.join(r"rs-search\rs-launcher.exe"), pf.join(r"rs-search\rs.exe")],
@@ -242,7 +242,7 @@ pub fn restart_stale_component(
         if still_procs.iter().any(|(pid, p, created)| *pid != my_pid && is_running_stale(p, &target, *created, mtime)) {
             return Err(tf!(
                 "{} всё ещё запущен в старой версии",
-                "{} is still running the old version",
+                "{} is still running the old version", ar: "{} لا يزال يعمل بالإصدار القديم",
                 ja: "{} は古いバージョンのまま実行中です",
                 pt: "{} ainda está executando a versão antiga",
                 zh: "{} 仍在运行旧版本",
@@ -251,7 +251,7 @@ pub fn restart_stale_component(
                 fr: "{} exécute toujours l’ancienne version",
                 tr: "{} hâlâ eski sürümü çalıştırıyor",
                 tw: "{} 仍在執行舊版本",
-                ko: "{}이(가) 아직 이전 버전으로 실행 중입니다", uk: "{} усе ще працює у старій версії",
+                ko: "{}이(가) 아직 이전 버전으로 실행 중입니다", uk: "{} усе ще працює у старій версії", pl: "{} nadal działa w starej wersji",
                 component_label(id)
             ));
         }

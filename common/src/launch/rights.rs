@@ -21,7 +21,7 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{GENERIC_ALL, HANDLE_FLAG_INHERIT, SetHandleInformation},
     Security::{
-        ACL_REVISION, AddAccessAllowedAce, CreateRestrictedToken, CreateWellKnownSid, DISABLE_MAX_PRIVILEGE, GetTokenInformation, ImpersonateLoggedOnUser, InitializeAcl, RevertToSelf,
+        ACL_REVISION, AddAccessAllowedAce, CreateRestrictedToken, CreateWellKnownSid, DISABLE_MAX_PRIVILEGE, GetTokenInformation, ImpersonateLoggedOnUser, InitializeAcl, IsWellKnownSid, RevertToSelf,
         SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES, SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY, TOKEN_DEFAULT_DACL, TOKEN_DUPLICATE, TOKEN_MANDATORY_LABEL, TOKEN_OWNER, TOKEN_QUERY,
         TOKEN_USER, TokenDefaultDacl, TokenIntegrityLevel, TokenOwner, TokenUser, WELL_KNOWN_SID_TYPE, WinBuiltinAdministratorsSid, WinLocalSystemSid, WinMediumLabelSid,
     },
@@ -35,7 +35,9 @@ use windows_sys::Win32::{
 ///
 /// For plain file calls only: a program started inside still gets the process's own token, and a COM object made inside
 /// can be one the user registered, loaded into the elevated process.
-pub fn as_user<T>(f: impl FnOnce() -> T) -> Option<T> {
+///
+/// The installer uses [`super::as_user`] instead: it can run as SYSTEM, or as another admin than the user at the desktop.
+pub fn as_plain_user<T>(f: impl FnOnce() -> T) -> Option<T> {
     if elevated() { without_admin(f) } else { Some(f()) }
 }
 
@@ -137,6 +139,9 @@ fn plain_token() -> Option<OwnedHandle> {
             return None;
         }
         let owner = TOKEN_OWNER { Owner: (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+        if IsWellKnownSid(owner.Owner, WinLocalSystemSid) != 0 {
+            return None; // SYSTEM is all-powerful by its own name, not by the group
+        }
         let open_to = TOKEN_DEFAULT_DACL { DefaultDacl: list };
         (InitializeAcl(list, size_of_val(&acl) as u32, ACL_REVISION) != 0
             && AddAccessAllowedAce(list, ACL_REVISION, GENERIC_ALL, owner.Owner) != 0

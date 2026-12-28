@@ -3,8 +3,8 @@
 use super::*;
 use super::capture::{CACHE, trace};
 
+#[derive(Default)]
 pub(super) struct Tilt {
-    pub(super) hwnd: isize,
     pub(super) k: f32, // 0 = it stands, 1 = it lies flat
     pub(super) frame: Vec<u32>,
     pub(super) w: i32,
@@ -12,20 +12,36 @@ pub(super) struct Tilt {
 }
 
 thread_local! {
-    pub(super) static TILT: RefCell<Tilt> = const { RefCell::new(Tilt { hwnd: 0, k: 0.0, frame: Vec::new(), w: 0, h: 0 }) };
+    pub(super) static TILT: RefCell<HashMap<isize, Tilt>> = RefCell::new(HashMap::new());
+}
+
+/// Whether `hwnd` is currently tilted (lying down or standing up).
+pub(super) fn tilted(hwnd: HWND) -> bool {
+    TILT.with_borrow(|m| m.get(&(hwnd as isize)).is_some_and(|t| t.k > 0.0))
+}
+
+/// Drops any cached tilt state for a closed or released window.
+pub(super) fn forget_tilt(hwnd: HWND) {
+    TILT.with_borrow_mut(|m| {
+        m.remove(&(hwnd as isize));
+    });
+}
+
+/// Drops the cached tilt frame buffer when leaving glass mode.
+pub(super) fn clear_tilt() {
+    TILT.with_borrow_mut(HashMap::clear);
 }
 
 /// The dock lies down (`k` towards 1) or stands up (towards 0), turning on its lower edge. The frame on screen is
-/// shown again leaning that far, without a paint; frames painted meanwhile lean as well. One window at a time.
+/// shown again leaning that far, without a paint; frames painted meanwhile lean as well. Tracked per window.
 pub(crate) unsafe fn tilt(hwnd: HWND, k: f32) {
     let on = winrust_common::motion::enabled();
-    let again = TILT.with_borrow_mut(|t| {
+    let id = hwnd as isize;
+    let again = TILT.with_borrow_mut(|m| {
         let k = k.clamp(0.0, 1.0);
-        let changed = if on { t.hwnd == hwnd as isize && (t.k - k).abs() > 0.0005 } else { t.hwnd == hwnd as isize && t.k != k };
-        if t.hwnd != hwnd as isize {
-            t.frame.clear();
-        }
-        (t.hwnd, t.k) = (hwnd as isize, k);
+        let t = m.entry(id).or_default();
+        let changed = if on { (t.k - k).abs() > 0.0005 } else { t.k != k };
+        t.k = k;
         changed && !t.frame.is_empty()
     });
     if again {
@@ -36,7 +52,8 @@ pub(crate) unsafe fn tilt(hwnd: HWND, k: f32) {
 /// The kept frame as it looks turned back on its lower edge: shorter, its far (upper) edge a little narrower, and
 /// fading as it comes to lie flat. Two rows of the frame go into one where it is squeezed, so icons do not flicker.
 pub(super) unsafe fn show_tilted(hwnd: HWND) {
-    TILT.with_borrow(|t| {
+    TILT.with_borrow(|m| {
+        let Some(t) = m.get(&(hwnd as isize)) else { return };
         let (w, h) = (t.w, t.h);
         if w <= 0 || h <= 0 || t.frame.len() != (w * h) as usize {
             return;
@@ -179,9 +196,21 @@ pub(crate) unsafe fn fill(dc: HDC, x: f32, y: f32, w: f32, h: f32, radius: f32, 
     let (x0, y0, x1, y1) = (x, y, x + w, y + h);
     let r = radius.min(w / 2.0).min(h / 2.0).max(0.0);
     let src = [(c >> 16 & 255) as f32, (c >> 8 & 255) as f32, (c & 255) as f32]; // B, G, R
-    let (ya, yb) = ((y0.floor() as i32).max(0), (y1.ceil() as i32).min(fh));
-    let (xa, xb) = ((x0.floor() as i32).max(0), (x1.ceil() as i32).min(fw));
-    if xa >= xb {
+    let (mut ya, mut yb) = ((y0.floor() as i32).max(0), (y1.ceil() as i32).min(fh));
+    let (mut xa, mut xb) = ((x0.floor() as i32).max(0), (x1.ceil() as i32).min(fw));
+    let mut clip: RECT = std::mem::zeroed();
+    match GetClipBox(dc, &mut clip) {
+        NULLREGION => return true,
+        COMPLEXREGION => return false,
+        SIMPLEREGION => {
+            xa = xa.max(clip.left);
+            xb = xb.min(clip.right);
+            ya = ya.max(clip.top);
+            yb = yb.min(clip.bottom);
+        }
+        _ => {}
+    }
+    if xa >= xb || ya >= yb {
         return true;
     }
     for yy in ya..yb {
@@ -218,5 +247,32 @@ pub(crate) unsafe fn fill(dc: HDC, x: f32, y: f32, w: f32, h: f32, radius: f32, 
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fill_respects_gdi_clip_rect() {
+        unsafe {
+            let screen = GetDC(null_mut());
+            let dc = CreateCompatibleDC(screen);
+            let bmp = CreateCompatibleBitmap(screen, 32, 32);
+            ReleaseDC(null_mut(), screen);
+            assert!(!dc.is_null() && !bmp.is_null());
+            let old = SelectObject(dc, bmp);
+            let mut bits = vec![0u32; 32 * 32];
+            let _f = frame(dc, bits.as_mut_ptr(), 32, 32);
+            IntersectClipRect(dc, 8, 8, 24, 24);
+            assert!(fill(dc, 0.0, 0.0, 32.0, 32.0, 4.0, 0x00FF_FFFF, 1.0));
+            assert_eq!(bits[0], 0, "outside clip top-left must stay untouched");
+            assert_eq!(bits[31 * 32 + 31], 0, "outside clip bottom-right must stay untouched");
+            assert_ne!(bits[16 * 32 + 16], 0, "inside clip center must be filled");
+            SelectObject(dc, old);
+            DeleteObject(bmp);
+            DeleteDC(dc);
+        }
+    }
 }
 

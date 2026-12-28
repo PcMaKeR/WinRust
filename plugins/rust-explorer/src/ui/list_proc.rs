@@ -6,14 +6,20 @@ use windows_sys::Win32::{UI::Input::KeyboardAndMouse::{TRACKMOUSEEVENT, TME_LEAV
 /// The list row under the pointer (-1: none), kept by the list's subclass.
 pub fn row_hot() -> isize { ROWHOT.get() }
 
-/// Repaints one row (hover moved on or off it).
+/// Repaints one row (hover moved on or off it). Details rows span the full width; icon views invalidate only the item.
 pub(crate) unsafe fn redraw_row(list: HWND, i: isize) {
     if i < 0 { return; }
     let mut r = RECT { left: LVIR_BOUNDS as i32, ..std::mem::zeroed() };
     if SendMessageW(list, LVM_GETITEMRECT, i as usize, &mut r as *mut _ as isize) != 0 {
         let mut cr: RECT = std::mem::zeroed();
         GetClientRect(list, &mut cr);
-        InvalidateRect(list, &rc(0, r.top, cr.right, r.bottom), 0);
+        if custom_rows(list) {
+            InvalidateRect(list, &rc(0, r.top, cr.right, r.bottom), 0);
+        } else {
+            let pad = sc(4);
+            let d = rc((r.left - pad).max(0), (r.top - pad).max(0), (r.right + pad).min(cr.right), (r.bottom + pad).min(cr.bottom));
+            if d.right > d.left && d.bottom > d.top { InvalidateRect(list, &d, 0); }
+        }
     }
 }
 
@@ -33,38 +39,32 @@ unsafe fn wheel_in_drag(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
     result
 }
 
-/// A press on empty space ended at `pt` without a drag: a double click there (one click in single-click mode) goes up one
-/// folder, like QTTabBar (#139). The strip around a card still belongs to its item and does not count, nor does a finger,
-/// whose double taps land there by accident (#1292).
-unsafe fn empty_click(h: HWND, pt: POINT) {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
-    thread_local!(static LAST: Cell<(u32, i32, i32)> = const { Cell::new((0, 0, 0)) });
-    let near = |x: i32, y: i32| (x - pt.x).abs() <= GetSystemMetrics(SM_CXDOUBLECLK) / 2 && (y - pt.y).abs() <= GetSystemMetrics(SM_CYDOUBLECLK) / 2;
-    let mut ht: LVHITTESTINFO = std::mem::zeroed();
-    ht.pt = pt;
-    let touch = GetMessageExtraInfo() as u32 & 0xFFFF_FF00 == 0xFF51_5700; // MI_WP_SIGNATURE: a pen or a finger
-    if touch || !MARQUEE.with_borrow(|m| m.as_ref().is_some_and(|m| near(m.start.x, m.start.y))) || SendMessageW(h, LVM_HITTEST, 0, &mut ht as *mut _ as isize) >= 0 { return; }
-    let now = GetMessageTime() as u32;
-    let (at, x, y) = LAST.replace((now, pt.x, pt.y));
-    if crate::actions::single_click() || (at != 0 && now.wrapping_sub(at) <= GetDoubleClickTime() && near(x, y)) {
-        LAST.set((0, 0, 0));
-        PostMessageW(GetParent(h), WM_NAV, 4, 0);
-    }
-}
-
 /// Column header, drawn by hand: bar colour, white / dim title, a sort arrow on the sorted column. The header reports its
 /// custom draw to its parent, the list, so the hook sits on the list.
 pub(crate) unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
-    if m == WM_PAINT && viewmode::small() { crate::listing::small_columns(h); } // a new size reset them some messages ago
+    if matches!(m, WM_SIZE | WM_VSCROLL | LVM_SCROLL | LVM_SETGROUPINFO | LVM_SETGROUPMETRICS | LVM_INSERTGROUP | LVM_REMOVEGROUP | LVM_REMOVEALLGROUPS | LVM_DELETEALLITEMS | LVM_SETVIEW) {
+        invalidate_heading_cache();
+    }
+    if m == WM_SIZE && viewmode::compact_icon() {
+        let result = DefSubclassProc(h, m, wp, lp);
+        crate::listing::small_columns(h);
+        return result;
+    }
     if matches!(m, LVM_SETITEMCOUNT | WM_NCHITTEST) && ST.with(|c| c.try_borrow().is_ok_and(|s| s.main_list == h || s.glist == h)) {
-        if m == LVM_SETITEMCOUNT && marquee_active(h) { finish_margin_drag(h, true, None); }
+        if m == LVM_SETITEMCOUNT {
+            smooth_scroll::cancel(h);
+            reset_hover();
+            reset_empty_click();
+            invalidate_heading_cache();
+            if marquee_active(h) { finish_margin_drag(h, true, None); }
+        }
         let result = DefSubclassProc(h, m, wp, lp);
         if m == LVM_SETITEMCOUNT {
             crate::listing::small_columns(h); // a new row count resets them
             if SendMessageW(h, LVM_GETVIEW, 0, 0) == LV_VIEW_DETAILS as isize { fit_browser_columns(h); } // the new row count may have added or removed the scrollbar
         } else if result == HTCLIENT as isize {
             // Margins do not belong to a row: they pass through to the window, which starts the margin drag or opens
-            // the folder menu. The grouped icon view keeps the right margin only.
+            // the folder menu. Grouped headings span the full width (covering the native chevron); item rows keep the right margin.
             let mut pt = POINT { x: lp as i16 as i32, y: ((lp >> 16) & 0xFFFF) as i16 as i32 };
             ScreenToClient(h, &mut pt);
             let mut cr: RECT = std::mem::zeroed();
@@ -73,11 +73,16 @@ pub(crate) unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: L
                 if !point_on_row(h, cr, pt) { return HTTRANSPARENT as isize; }
             } else if grid_view(h) {
                 if !point_on_grid(h, cr, pt) { return HTTRANSPARENT as isize; }
-            } else if pt.x >= columns_right(cr.right) { return HTTRANSPARENT as isize; }
+            } else if heading_at(h, pt.x, pt.y).is_none() && pt.x >= grid_right(cr.right) {
+                return HTTRANSPARENT as isize;
+            }
         }
         return result;
     }
-    if m == WM_MOUSEWHEEL && marquee_active(h) { return wheel_in_drag(h, wp, lp); }
+    if m == WM_TIMER && wp == smooth_scroll::SMOOTH_TIMER { smooth_scroll::on_timer(h); return 0; }
+    if matches!(m, WM_DESTROY | WM_VSCROLL | WM_KEYDOWN | WM_LBUTTONDOWN) { smooth_scroll::cancel(h); }
+    if m == WM_MOUSEWHEEL && marquee_active(h) { smooth_scroll::cancel(h); return wheel_in_drag(h, wp, lp); }
+    if m == WM_MOUSEWHEEL && smooth_scroll::on_wheel(h, wp) { return 0; }
     if (m == WM_MOUSEMOVE || m == WM_LBUTTONUP || m == WM_CAPTURECHANGED) && marquee_active(h) {
         let pt = POINT { x: lp as i16 as i32, y: ((lp >> 16) & 0xFFFF) as i16 as i32 };
         match m {
@@ -100,6 +105,7 @@ pub(crate) unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: L
         if BRUSH.get() == 0 { BRUSH.set(CreateSolidBrush(pill()) as isize); }
         return BRUSH.get();
     }
+    if matches!(m, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) && checks::press(h, POINT { x: lp as i16 as i32, y: ((lp >> 16) & 0xFFFF) as i16 as i32 }) { return 0; }
     if m == WM_LBUTTONDOWN || m == WM_LBUTTONDBLCLK || m == WM_LBUTTONUP {
         // grouped icon view: a date heading (chevron, name or the rest of its band) folds its group on one click
         let (x, y) = ((lp & 0xFFFF) as i16 as i32, ((lp >> 16) & 0xFFFF) as i16 as i32);
@@ -126,7 +132,12 @@ pub(crate) unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: L
             } else {
                 false
             };
-            if miss { return 0; }
+            if miss {
+                if grouped && should_empty_dblclick_go_up(desk(), is_touch(), crate::actions::single_click(), false, false) {
+                    PostMessageW(GetParent(h), WM_NAV, 4, 0);
+                }
+                return 0;
+            }
         }
     }
     if m == WM_MOUSEMOVE {
@@ -149,9 +160,11 @@ pub(crate) unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: L
         }
         // date heading under the pointer in the grouped icon view (same soft highlight as the details headings)
         let hb = if ST.with(|c| c.try_borrow().is_ok_and(|st| st.grouped_icons && st.glist == h)) { heading_at(h, mx, my).map_or(-1, |b| b as isize) } else { -1 };
-        if HDRHOT.replace(hb) != hb {
+        let old_hb = HDRHOT.replace(hb);
+        if old_hb != hb {
             moved = true;
-            InvalidateRect(h, ptr::null(), 0);
+            invalidate_heading(h, old_hb);
+            invalidate_heading(h, hb);
         }
         if moved {
             let mut tme = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
@@ -159,7 +172,8 @@ pub(crate) unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: L
         }
     } else if m == WM_MOUSELEAVE {
         redraw_row(h, ROWHOT.replace(-1));
-        if HDRHOT.replace(-1) != -1 { InvalidateRect(h, ptr::null(), 0); }
+        let old_hb = HDRHOT.replace(-1);
+        if old_hb != -1 { invalidate_heading(h, old_hb); }
     } else if m == WM_SETFOCUS || m == WM_KILLFOCUS {
         InvalidateRect(h, ptr::null(), 0); // the selection is accent-coloured only while the list has the focus
     }
@@ -169,17 +183,24 @@ pub(crate) unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: L
         if nm.hdr.hwndFrom == hdr && nm.hdr.code == NM_CUSTOMDRAW {
             return match nm.dwDrawStage {
                 CDDS_PREPAINT => {
-                    let b = CreateSolidBrush(pal().bg); // the bar behind the columns too
-                    FillRect(nm.hdc, &nm.rc, b);
-                    DeleteObject(b);
-                    CDRF_NOTIFYITEMDRAW as isize
+                    fill_rect_solid(nm.hdc, &nm.rc, pal().bg); // the bar behind the columns too
+                    (CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT) as isize
+                }
+                CDDS_POSTPAINT => { // the theme has painted its own colour right of the last column
+                    let mut r: RECT = std::mem::zeroed();
+                    GetClientRect(hdr, &mut r);
+                    r.left = widths_now(h).iter().sum();
+                    fill_rect_solid(nm.hdc, &r, pal().bg);
+                    CDRF_DODEFAULT as isize
                 }
                 CDDS_ITEMPREPAINT => {
                     let (dc, r, i) = (nm.hdc, nm.rc, nm.dwItemSpec);
-                    let b = CreateSolidBrush(pal().bg);
-                    FillRect(dc, &r, b);
-                    DeleteObject(b);
-                    fill(dc, rc(r.right - 1, r.top + sc(8), r.right, r.bottom - sc(8)), pal().line, 0);
+                    fill_rect_solid(dc, &r, pal().bg);
+                    let mut client = RECT::default();
+                    GetClientRect(h, &mut client);
+                    if r.right < client.right && r.right > r.left {
+                        fill(dc, rc(r.right - 1, r.top + sc(8), r.right, r.bottom - sc(8)), pal().line, 0);
+                    }
                     let mut buf = [0u16; 128];
                     let mut it: HDITEMW = std::mem::zeroed();
                     it.mask = HDI_TEXT;
@@ -189,17 +210,25 @@ pub(crate) unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: L
                     let drives = ST.with(|s| s.try_borrow().is_ok_and(|s| this_pc(&s.dir))) && !searching();
                     let sorted = !drives && SORT_COL.load(Relaxed) == i;
                     let arrow = if !sorted { "" } else if SORT_ASC.load(Relaxed) { "  \u{2191}" } else { "  \u{2193}" };
-                    let f = font(13, if sorted { 600 } else { 400 }, ui_face()) as HFONT;
+                    let f = kept_font(13, if sorted { 600 } else { 400 }, ui_face()) as HFONT;
                     let of = SelectObject(dc, f);
                     SetBkMode(dc, TRANSPARENT as i32);
-                    text(dc, &format!("{}{arrow}", wstr(buf.as_ptr())), rc(r.left + sc(10), r.top, r.right - sc(12), r.bottom), if sorted { pal().text } else { pal().dim }, DT_LEFT);
+                    let all = if i == 0 { checks::all_box(r) } else { None };
+                    if let Some(b) = all { checks::draw(dc, b, checks::all_marked(h)); }
+                    let left = all.map_or(r.left + sc(CELL_LEFT), |b| b.right + sc(8));
+                    text(dc, &format!("{}{arrow}", wstr(buf.as_ptr())), rc(left, r.top, r.right - if i == 3 { size_inset() } else { sc(HEADER_RIGHT) }, r.bottom), if sorted { pal().text } else { pal().dim }, if i == 3 { DT_RIGHT } else { DT_LEFT });
                     SelectObject(dc, of);
-                    DeleteObject(f);
                     CDRF_SKIPDEFAULT as isize
                 }
                 _ => 0,
             };
         }
+    }
+    if m == WM_LBUTTONDOWN {
+        if let Some(res) = range_sel::on_lbutton_down(h, wp, lp) { return res; }
+    }
+    if m == WM_KEYDOWN {
+        if let Some(res) = range_sel::on_key_down(h, wp, lp) { return res; }
     }
     DefSubclassProc(h, m, wp, lp)
 }

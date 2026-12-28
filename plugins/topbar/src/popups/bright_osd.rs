@@ -52,6 +52,12 @@ impl BrightWatch {
         true
     }
 
+    pub(super) fn note_level(&mut self, level: i32) {
+        if self.last.is_some() {
+            self.last = Some(level.clamp(0, 100));
+        }
+    }
+
     pub(super) fn cancel_poll(&mut self) {
         self.in_flight = false;
     }
@@ -125,11 +131,16 @@ pub(crate) fn poll_brightness_osd() {
     }
 }
 
+/// Updates the watcher's baseline after topbar itself changes brightness so the poll does not re-pop the OSD.
+pub(crate) fn note_brightness_level(level: i32) {
+    WATCH.with_borrow_mut(|w| w.note_level(level));
+}
+
 /// Consumes a completed background brightness query on the bar's UI thread.
 pub(crate) unsafe fn brightness_osd_read(bar: HWND, wp: WPARAM, lp: LPARAM) {
     let now = GetTickCount64();
     let enabled = enabled_now();
-    let suppress_ui = fly::is_open(fly::Kind::Quick) || tip_suppressed();
+    let suppress_ui = fly::is_open(fly::Kind::Quick) || osd_suppressed();
     let sample = decode_sample(wp, lp);
     if let Some(level) = WATCH.with_borrow_mut(|w| w.finish_poll(now, sample, enabled, suppress_ui)) {
         show_brightness_osd(bar, level);
@@ -258,5 +269,16 @@ mod tests {
         assert!(!w.begin_poll(2100, false));
         assert!(w.begin_poll(2100, true));
         assert_eq!(w.finish_poll(2100, Some((20, true)), true, false), None);
+    }
+
+    #[test]
+    fn note_level_prevents_duplicate_osd_after_self_adjustment() {
+        let mut w = BrightWatch::new();
+        assert!(w.begin_poll(1000, true));
+        assert_eq!(w.finish_poll(1000, Some((50, true)), true, false), None);
+
+        w.note_level(55);
+        assert!(w.begin_poll(1000 + POLL_MS, true));
+        assert_eq!(w.finish_poll(1500, Some((55, true)), true, false), None);
     }
 }

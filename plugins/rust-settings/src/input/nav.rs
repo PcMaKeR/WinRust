@@ -5,6 +5,37 @@ use super::*;
 /// Reads the rows of the page on screen again (not while a list is open or something is being dragged). The rows are read
 /// outside the borrow of the state: the Win32/COM calls that read them can run the window procedure (STA message pumping).
 pub(crate) unsafe fn refresh_page(hwnd: HWND) {
+    if APP.with_borrow(|a| a.page == NET_PAGE) {
+        netdata::read(); // `net_arrived` shows what it found
+    }
+    unsafe { show_page(hwnd) }
+}
+
+/// Builds the rows of a page that does not have them yet (the start skips what is not on screen).
+pub(crate) fn fill(i: usize) {
+    if APP.with_borrow(|a| a.pages.get(i).is_none_or(|p| !p.rows.is_empty())) {
+        return;
+    }
+    if i == NET_PAGE {
+        netdata::read();
+    }
+    let rows = pages_for(|j| j == i).swap_remove(i).rows; // outside the borrow, as in show_page
+    APP.with_borrow_mut(|a| a.pages[i].rows = rows);
+}
+
+/// The network was read in its thread.
+pub(crate) unsafe fn net_arrived(hwnd: HWND) {
+    if APP.with_borrow(|a| a.page == NET_PAGE && !a.home) {
+        let offline = netdata::get().is_some_and(|d| wifi_offline(&d.adapters, &d.networks));
+        winrust_common::portal::update(offline);
+        unsafe { show_page(hwnd) }
+    } else {
+        let rows = network_rows();
+        APP.with_borrow_mut(|a| if let Some(p) = a.pages.get_mut(NET_PAGE) { p.rows = rows });
+    }
+}
+
+unsafe fn show_page(hwnd: HWND) {
     unsafe {
         let (page, busy, mut apps) = APP.with_borrow_mut(|a| (a.page, a.pick.is_some() || a.drag.is_some() || a.arr.is_some(), a.apps.take()));
         let (rows, layout) = if busy { (None, None) } else { (dynamic(page, &mut apps), (page == 0).then(display::layout)) };
@@ -40,6 +71,7 @@ pub(crate) unsafe fn goto(hwnd: HWND, i: usize) {
             (a.pick, a.armed, a.found) = (None, None, None);
             (a.page, a.scroll, a.hover, a.home) = (i, 0, None, false);
             a.app_query.clear();
+            a.app_query_auto = false;
             if i == APPS_PAGE {
                 a.apps = None; // read the programs again
             }
@@ -51,11 +83,12 @@ pub(crate) unsafe fn goto(hwnd: HWND, i: usize) {
                 topbar_opts::go_cards();
             }
         });
+        fill(i);
         // Reads below can pump messages: the first paint of the page must already know that it is new.
         fx::FX.with_borrow_mut(|f| f.enter());
         match i {
             APPS_PAGE => {
-                open_app_search(hwnd);
+                if !mini::active() { open_app_search(hwnd); }
                 ext::read_programs(ping);
             }
             0 => bright::refresh(ping),
@@ -64,6 +97,7 @@ pub(crate) unsafe fn goto(hwnd: HWND, i: usize) {
                 hotspot::refresh(ping);
             }
             BT_PAGE => bt::refresh(ping),
+            WALL_PAGE => wall::lock::refresh(ping),
             WINRUST_UPDATE_PAGE => maybe_auto_check_winrust(),
             2 => {
                 ext::measure_temp(ping);
@@ -117,6 +151,7 @@ pub(crate) unsafe fn go_home(hwnd: HWND) {
         if close_subview(hwnd) {
             return;
         }
+        if mini::back() { mini::restore_mini(hwnd); return; }
         close_prompt(hwnd);
         let search = GetDlgItem(hwnd, APP_SEARCH);
         if !search.is_null() {
@@ -127,6 +162,7 @@ pub(crate) unsafe fn go_home(hwnd: HWND) {
             (a.pick, a.armed) = (None, None);
             (a.scroll, a.hover, a.home) = (0, None, true);
             a.app_query.clear();
+            a.app_query_auto = false;
         });
         overview::read_display();
         overview::refresh();
@@ -147,7 +183,7 @@ pub(crate) fn view_max(a: &App, cw: i32, ch: i32) -> i32 {
     } else if a.page == TOPBAR_PAGE && topbar_opts::is_home() {
         topbar_opts::home_max_scroll(cw, ch, a.dpi.max(1))
     } else {
-        max_scroll(a.pages.get(a.page).map_or(0, |p| p.rows.len()), ch * 96 / a.dpi.max(1))
+        max_scroll(a.pages.get(a.page).map_or(&[][..], |p| p.rows.as_slice()), ch * 96 / a.dpi.max(1))
     }
 }
 
@@ -160,4 +196,14 @@ pub(crate) unsafe fn clamp_scroll(hwnd: HWND, by: i32) {
             a.nav_scroll = a.nav_scroll.clamp(0, sidebar::max_scroll(sidebar::entries(&a.pages, &a.nav_query).len(), rc.bottom * 96 / a.dpi.max(1)));
         });
     }
+}
+
+/// Is this WM_APPCOMMAND the back button? The bits above 12 tell the device it comes from.
+pub(crate) fn goes_back(lp: LPARAM) -> bool { (lp >> 16) & 0xFFF == 1 /* APPCOMMAND_BROWSER_BACKWARD */ }
+
+#[test]
+fn only_the_back_button_goes_back() {
+    assert!(goes_back(0x8001_0040)); // a mouse, its button still held
+    assert!(goes_back(0x0001_0000)); // a keyboard
+    assert!(!goes_back(0x8002_0000)); // forward
 }

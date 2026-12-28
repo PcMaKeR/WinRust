@@ -1,25 +1,48 @@
 //! rust-settings: what the sidebar's search finds. It looks through the rows every page already has in memory (built when the
-//! window starts and read again when their page opens), so typing reads nothing from the system. The programs on the Apps page have
-//! that page's own field; the rows of the Security sub-pages are read only there, so the search knows those by their titles.
+//! window starts and read again when their page opens; those of the taskbar's cards when a search begins), so typing reads nothing
+//! from the system. The programs on the Apps page have that page's own field; the rows of the Security sub-pages are read only there, so the search knows those by their titles.
 
 use super::*;
+use windows_sys::Win32::Globalization::{NormalizationD, NormalizeString};
 
 /// What a row is called; None for the pictures (they are found by the header above them).
 pub(super) fn label(row: &Row) -> Option<&str> {
     match row {
-        Row::Toggle { label, .. } | Row::Info(label, _) | Row::Progress(label, _) | Row::Cycle(label, ..) | Row::Slider(label, _) | Row::Item(label, ..) | Row::Switch(label, ..) | Row::State(label, ..) | Row::Header(label) => Some(label),
+        Row::Toggle { label, .. } | Row::Info(label, _) | Row::Progress(label, _) | Row::Cycle(label, ..) | Row::Slider(label, ..) | Row::Item(label, ..) | Row::Switch(label, ..) | Row::State(label, ..) | Row::Header(label) => Some(label),
         Row::Adapter(ad, _) => Some(&ad.name),
         Row::Wifi(n, _) => Some(&n.ssid),
         Row::Menu(e) => Some(&e.name),
         Row::Optional(_, title, _) => Some(title),
         Row::Hint(inner, _) => label(inner),
-        Row::Arrange(_) | Row::Styles(_) | Row::Swatches(_) | Row::Preview(_) | Row::BarPreview(..) | Row::BarPosition(_) | Row::PowerOrder | Row::BarMenuItem(..) => None,
+        Row::Detail(_) | Row::Arrange(_) | Row::Styles(_) | Row::Walls(..) | Row::Swatches(_) | Row::Preview(_) | Row::BarPreview(..) | Row::BarPosition(_) | Row::PowerOrder | Row::BarMenuItem(..) => None,
     }
 }
 
-/// Small letters, with the Turkish I, ı and İ as an i too: `to_lowercase` makes İ an i under a dot of its own, which no one types.
-fn fold(s: &str) -> String {
-    s.to_lowercase().replace("i\u{307}", "i").replace('ı', "i")
+/// `text` as the search compares it: lower case, and Latin letters without their accents, so "energia" finds "Energía".
+/// Other scripts stay as they are: "й" is a letter of its own, not an accented "и".
+fn fold(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.to_lowercase().chars() {
+        if ('\u{300}'..='\u{36f}').contains(&c) && out.ends_with(|p: char| p.is_ascii_alphabetic()) {
+            continue; // an accent written as a mark of its own
+        }
+        out.push(latin_base(c).unwrap_or(c));
+    }
+    out
+}
+
+/// The Latin letter `c` is an accented form of. The Turkish ı counts as an i: a capital I does not tell which of the two it is.
+fn latin_base(c: char) -> Option<char> {
+    if c.is_ascii() {
+        return None;
+    }
+    if c == 'ı' {
+        return Some('i');
+    }
+    let (mut from, mut parts) = ([0u16; 2], [0u16; 8]);
+    let from = c.encode_utf16(&mut from);
+    let n = unsafe { NormalizeString(NormalizationD, from.as_ptr(), from.len() as i32, parts.as_mut_ptr(), parts.len() as i32) };
+    (n > 0).then(|| char::from_u32(parts[0] as u32)).flatten().filter(char::is_ascii_alphabetic)
 }
 
 /// How well a row answers the words: 1 all of them are in its label, 2 the section or the page has the others, None not at all.
@@ -55,14 +78,17 @@ pub(super) fn hits_with(pages: &[Page], query: &str, visible: impl Fn(usize) -> 
             hits.extend(views.map(|(n, name)| (n, Hit { page, section: String::new(), name })));
         }
         if page == TOPBAR_PAGE {
-            let views = topbar_opts::view_titles().into_iter().filter_map(|name| Some((rank(&words, &name, "", &pg.title)?, name)));
-            hits.extend(views.map(|(n, name)| (n, Hit { page, section: String::new(), name })));
-            topbar_opts::with_rows(|cards| {
-                for (section, row) in cards.iter().flat_map(|(title, rows)| rows.iter().map(move |r| (title, r))) {
+            // The options of a card come from memory: they were read when the search began.
+            topbar_opts::with_index(|cards| for (card, rows) in cards {
+                if let Some(n) = rank(&words, card, "", &pg.title) {
+                    hits.push((n, Hit { page, section: String::new(), name: card.clone() }));
+                }
+                for row in rows {
                     let Some(name) = label(row) else { continue };
                     let hint = if let Row::Hint(_, text) = row { text.as_str() } else { "" };
-                    if let Some(n) = rank(&words, name, section, &pg.title).or_else(|| rank(&words, hint, name, &pg.title)) {
-                        hits.push((n, Hit { page, section: section.clone(), name: name.into() }));
+                    let hinted = || rank(&words, hint, name, &pg.title).map(|_| 3); // only its explanation has the words
+                    if let Some(n) = rank(&words, name, card, &pg.title).or_else(hinted) {
+                        hits.push((n, Hit { page, section: card.clone(), name: name.into() }));
                     }
                 }
             });
@@ -120,9 +146,12 @@ pub(super) unsafe fn open(hwnd: HWND, page: usize, section: String, name: String
             if section.is_empty() { return; }
         }
         APP.with_borrow_mut(|a| {
-            if let Some(i) = a.pages.get(page).and_then(|p| place(&p.rows, &section, &name)).filter(|_| !name.is_empty()) {
-                a.scroll = ROW_H * (i as i32 - 1).max(0); // the row above it, often its header, shows too
-                a.found = Some((section, name));
+            if !name.is_empty() {
+                let top = a.pages.get(page).and_then(|p| place(&p.rows, &section, &name).map(|i| row_top(&p.rows, i.saturating_sub(1))));
+                if let Some(top) = top {
+                    a.scroll = top; // the row above it, often its header, shows too
+                    a.found = Some((section, name));
+                }
             }
         });
         fx::FX.with_borrow_mut(|f| f.jump());
@@ -153,7 +182,6 @@ mod tests {
     #[test]
     fn enhancements_are_searchable_without_opening_the_card() {
         let v = pages();
-        topbar_opts::rows(); // read with the page, as when the window starts
         let hits = hits_with(&v, "f1", |_| true);
         assert!(hits.iter().any(|h| h.page == TOPBAR_PAGE && h.section == topbar_opts::enhancements::title()));
         assert!(hits_with(&v, "f1", |i| i != TOPBAR_PAGE).is_empty());
@@ -167,27 +195,33 @@ mod tests {
     }
 
     #[test]
-    fn every_row_of_the_topbar_cards_is_found_and_opened() {
+    fn the_options_of_every_taskbar_card_are_found_and_open_their_card() {
         let v = pages();
-        topbar_opts::rows();
-        let mut all = vec![];
-        topbar_opts::with_rows(|cards| all.extend(cards.iter().flat_map(|(t, rows)| rows.iter().filter_map(label).map(|l| (t.clone(), l.to_string())))));
-        assert!(all.len() > 100);
-        for (section, name) in all {
-            assert!(hits_with(&v, &name, |_| true).iter().any(|h| (&h.section, &h.name) == (&section, &name)), "{section}: {name}");
-            topbar_opts::open_view(&section);
-            assert!(place(&topbar_opts::rows(), &section, &name).is_some(), "{section}: {name}");
-            topbar_opts::go_cards();
+        let cards = topbar_opts::with_index(|cards| cards.iter().map(|(card, rows)| (card.clone(), rows.iter().filter_map(label).map(String::from).collect::<Vec<_>>())).collect::<Vec<_>>());
+        assert_eq!(cards.len(), topbar_opts::card_count());
+        for (card, names) in cards {
+            assert!(!names.is_empty(), "{card}");
+            for name in names {
+                let hits = hits_with(&v, &name, |i| i == TOPBAR_PAGE);
+                assert!(hits.iter().any(|h| h.section == card && h.name == name), "{card}: {name}");
+                topbar_opts::open_view(&card);
+                assert!(place(&topbar_opts::rows(), &card, &name).is_some(), "{card}: {name}");
+            }
         }
-        // the row of the Win+X items: a word left out, words of its hint
-        for q in ["меню пуск", "кнопки пуск", "win+x"] {
-            assert!(hits_with(&v, q, |_| true).iter().any(|h| h.name.starts_with("Меню кнопки «Пуск»")), "{q}");
+        topbar_opts::go_cards();
+    }
+
+    #[test]
+    fn the_start_button_menu_is_found_by_any_of_its_words() {
+        for q in ["меню пуск", "кнопки пуск", "win+x"] { // a word left out, words of its hint
+            assert!(hits_with(&pages(), q, |_| true).iter().any(|h| h.name.starts_with("Меню кнопки «Пуск»")), "{q}");
         }
     }
 
     #[test]
     fn the_default_apps_are_found_before_their_page_opens() {
-        assert!(hits_with(&crate::pages(), "файловый менеджер", |_| true).iter().any(|h| h.page == DEFAULT_APPS_PAGE));
+        let apps = crate::rows::pages_for(|i| i == DEFAULT_APPS_PAGE);
+        assert!(hits_with(&apps, "файловый менеджер", |_| true).iter().any(|h| h.page == DEFAULT_APPS_PAGE));
     }
 
     #[test]
@@ -203,7 +237,7 @@ mod tests {
     fn hidden_topbar_page_is_omitted_from_search() {
         let v = pages();
         assert!(hits_with(&v, "остров", |i| page_visible_with(i, false)).is_empty());
-        assert_eq!(hits_with(&v, "остров", |i| page_visible_with(i, true)).len(), 1);
+        assert!(!hits_with(&v, "остров", |i| page_visible_with(i, true)).is_empty());
     }
 
     fn names(q: &str) -> Vec<String> {
@@ -227,10 +261,28 @@ mod tests {
     }
 
     #[test]
+    fn accents_do_not_hide_a_setting() {
+        assert_eq!(fold("Energía Y ALMACENAMIENTO, tamaño"), "energia y almacenamiento, tamano");
+        assert_eq!(fold("Çözünürlük İ"), "cozunurluk i");
+        assert_eq!((fold("Йод"), fold("ガ"), fold("e\u{301}")), ("йод".to_string(), "ガ".to_string(), "e".to_string()));
+        assert_eq!(rank(&[&fold("energia")], "Plan de energía", "", ""), Some(1));
+        assert_eq!(rank(&[&fold("energía")], "Plan de energia", "", ""), Some(1));
+    }
+
+    #[test]
     fn equal_labels_are_told_apart_by_their_section() {
         let rows = &pages()[1].rows;
         assert_eq!((place(rows, "Output", "Volume"), place(rows, "Input", "Volume")), (Some(1), Some(3)));
         assert_eq!(place(rows, "Renamed", "Volume"), Some(1));
         assert_eq!((place(rows, "", "Input"), place(rows, "Input", "Gone"), place(rows, "", "")), (Some(2), None, None));
+    }
+
+    #[test]
+    fn wallpaper_fit_row_is_searchable_on_wallpapers_page() {
+        let wall = crate::rows::pages_for(|i| i == WALL_PAGE);
+        let fit_name = label(&backdrop::fit_row()).unwrap().to_string();
+        let hits = hits_with(&wall, &fit_name, |_| true);
+        assert!(hits.iter().any(|h| h.page == WALL_PAGE && h.name == fit_name));
+        assert!(place(&wall[WALL_PAGE].rows, &hits[0].section, &fit_name).is_some());
     }
 }

@@ -16,10 +16,93 @@ pub(in crate::fly) fn show_start_search() -> bool {
     search_visible(opt(Opt::NoStartSearch) != 0, QUERY.with_borrow(|s| s.is_empty()), ime::composing())
 }
 
+thread_local! {
+    static PHYS_KBD: Cell<bool> = const { Cell::new(true) };
+}
+
+/// Whether a raw-input keyboard device path looks like a physical keyboard rather than a virtual/TabTip device.
+pub(in crate::fly) fn is_physical_kbd_name(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    !low.is_empty() && !low.contains("tabtip") && !low.contains("virtual")
+}
+
+/// Whether Start's on-screen keyboard button is shown for `mode` (0=Auto, 1=Always, 2=Never) and `phys_kbd`.
+pub(in crate::fly) fn kbd_button_visible(mode: u8, phys_kbd: bool) -> bool {
+    match mode { 1 => true, 2 => false, _ => !phys_kbd }
+}
+
+/// Evaluates whether a physical keyboard is attached (called when Start opens, not per paint).
+pub(in crate::fly) fn refresh_phys_kbd() {
+    PHYS_KBD.set(unsafe { has_physical_keyboard() });
+}
+
+unsafe fn has_physical_keyboard() -> bool {
+    use windows_sys::Win32::UI::Input::{GetRawInputDeviceInfoW, GetRawInputDeviceList, RAWINPUTDEVICELIST, RIDI_DEVICENAME, RIM_TYPEKEYBOARD};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CONVERTIBLESLATEMODE};
+    if GetSystemMetrics(SM_CONVERTIBLESLATEMODE) == 0 {
+        return false; // 2-in-1 in tablet/slate mode
+    }
+    let sz = std::mem::size_of::<RAWINPUTDEVICELIST>() as u32;
+    let mut count = 0u32;
+    if GetRawInputDeviceList(null_mut(), &mut count, sz) == u32::MAX || count == 0 {
+        return false;
+    }
+    let mut list = vec![RAWINPUTDEVICELIST { hDevice: null_mut(), dwType: 0 }; count as usize];
+    if GetRawInputDeviceList(list.as_mut_ptr(), &mut count, sz) == u32::MAX {
+        return false;
+    }
+    for d in &list[..count as usize] {
+        if d.dwType != RIM_TYPEKEYBOARD {
+            continue;
+        }
+        let mut chars = 0u32;
+        if GetRawInputDeviceInfoW(d.hDevice, RIDI_DEVICENAME, null_mut(), &mut chars) == u32::MAX || chars == 0 {
+            return true;
+        }
+        let mut buf = vec![0u16; chars as usize];
+        if GetRawInputDeviceInfoW(d.hDevice, RIDI_DEVICENAME, buf.as_mut_ptr().cast(), &mut chars) == u32::MAX {
+            return true;
+        }
+        let name = String::from_utf16_lossy(&buf[..chars as usize]).trim_end_matches('\0').to_string();
+        if is_physical_kbd_name(&name) {
+            return true;
+        }
+    }
+    false
+}
+
+pub(in crate::fly) fn show_start_kbd() -> bool {
+    show_start_search() && kbd_button_visible(i18n::style::glass_cfg().kbd, PHYS_KBD.get())
+}
+
+/// Symmetrical Oxid Start search row geometry in logical px: (magnifier, text field, optional keyboard button).
+pub(in crate::fly) fn mac_search_rects(w: i32, show_kbd: bool) -> ([i32; 4], [i32; 4], Option<[i32; 4]>) {
+    const INSET: i32 = 18;
+    const GAP: i32 = 8;
+    const MAG_W: i32 = 32;
+    const KBD_W: i32 = 36;
+    let mag = [INSET, 18, INSET + MAG_W, 58];
+    if show_kbd {
+        let kbd = [w - INSET - KBD_W, 20, w - INSET, 56];
+        ([mag[0], mag[1], mag[2], mag[3]], [mag[2] + GAP, 18, kbd[0] - GAP, 58], Some(kbd))
+    } else {
+        (mag, [mag[2] + GAP, 18, w - INSET, 58], None)
+    }
+}
+
+pub(in crate::fly) fn start_kbd_rect(w: i32) -> RECT {
+    if crate::mac() {
+        let [l, t, ri, b] = mac_search_rects(w, true).2.unwrap();
+        r(l, t, ri, b)
+    } else {
+        r(w - 58, 24, w - 26, 52)
+    }
+}
+
 pub(in crate::fly) fn start_top() -> i32 { if show_start_search() { 66 } else { 14 } }
 
 pub(in crate::fly) fn store_on() -> bool {
-    if crate::mac() { i18n::style::glass_cfg().store } else { crate::opt(crate::Opt::NoStore) == 0 }
+    crate::store_shown()
 }
 /// Height of Start's favourites row in the macOS style (0 when it is off, a search is typed, or nothing qualifies).
 pub(in crate::fly) fn fav_h() -> i32 { if fav_on() { fav_full() } else { 0 } }
@@ -29,7 +112,7 @@ fn fav_full() -> i32 { if fav_show() { FAV_H + FAV_ROW * (fav_rows() - 1) } else
 // The macOS style's Start: narrower, rows a little lower, the list led by the recent apps under a caption, and a
 // column of places and tools at its right while nothing is typed.
 /// Start's width in logical px.
-pub(in crate::fly) fn start_w() -> i32 { if crate::mac() { 500 } else if i18n::style::style() == i18n::style::Style::Win7 { win7::WIN7_W } else { 560 } }
+pub(in crate::fly) fn start_w() -> i32 { if crate::start_win7() { win7::WIN7_W } else if crate::mac() { 500 } else { 560 } }
 /// One row of the list.
 pub(super) fn row_h() -> i32 { if crate::mac() { 36 } else { 40 } }
 /// Start's height below its app list.
@@ -61,7 +144,7 @@ pub(in crate::fly) fn links_on() -> bool {
     crate::mac() && i18n::style::glass_cfg().links != 0 && QUERY.with_borrow(|q| q.is_empty()) && !grid()
 }
 /// Where the app list ends at the right.
-fn list_right(w: i32) -> i32 { if links_on() { w - SIDE_W - 8 } else { w - 12 } }
+pub(in crate::fly) fn list_right(w: i32) -> i32 { if links_on() { w - SIDE_W - 8 } else { w - 12 } }
 
 /// Opens a link of the column.
 pub(in crate::fly) unsafe fn link_go(i: usize) {
@@ -136,17 +219,17 @@ fn fav_rows() -> i32 { favorites().len().div_ceil(FAV_N).clamp(1, FAV_ROWS) as i
 pub(in crate::fly) fn start_h() -> i32 {
     let px = match BAR_ROOM.get() { 0 => unsafe { pop_room() }, other => other }; // next to the bar of another monitor: its room
     let room = (px as f32 / SCALE.get()) as i32;
+    if crate::start_win7() {
+        // Win7: two columns; the layout (win7.rs) moves its controls with the real height. Never taller than the
+        // room, even when it is shorter than WIN7_MIN_H (#474).
+        let hi = room.min(win7::WIN7_MAX_H);
+        return hi.max(win7::WIN7_MIN_H.min(hi)).max(1);
+    }
     if crate::mac() {
         // as tall as its favourites and eight rows under their caption need (ten links fit beside those); the same
         // while a search is typed
         let top = 66 + (if store_on() { 62 } else { 0 }) + fav_full();
         return room.min(top + CAP_H + MAC_ROWS * row_h() + foot()).max(top + CAP_H + row_h() * 3 + foot());
-    }
-    if style() == i18n::style::Style::Win7 {
-        // Win7: two columns; the layout (win7.rs) moves its controls with the real height. Never taller than the
-        // room, even when it is shorter than WIN7_MIN_H (#474).
-        let hi = room.min(win7::WIN7_MAX_H);
-        return hi.max(win7::WIN7_MIN_H.min(hi)).max(1);
     }
     room.min(640 + fav_h()).max(list_y() + 40 * 3 + START_FOOT)
 }
@@ -161,7 +244,7 @@ pub(in crate::fly) fn start_rows() -> usize {
 
 /// Start as a grid of tiles, like Windows 11's (Settings), while nothing is typed: search results stay a list.
 pub(in crate::fly) fn grid() -> bool {
-    crate::opt(crate::Opt::StartGrid) != 0 && QUERY.with_borrow(|q| q.is_empty())
+    crate::start_prefs::grid() && QUERY.with_borrow(|q| q.is_empty())
 }
 
 /// Apps per step of the arrow keys and the wheel: a row of tiles in the grid, one row of the list.

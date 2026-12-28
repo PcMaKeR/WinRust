@@ -25,11 +25,22 @@ pub(crate) fn run_loop(app: Rc<App>, show: bool) {
 
     // второй запуск присылает это сообщение: показать окно вместо второго диспетчера задач
     let activate_msg = single::activate_message();
-    if activate_msg != 0 && crate::sys::is_admin() {
-        // A standard launch must be able to wake this elevated tray window.
-        // Allow only the registered, payload-free show request on this HWND.
+    let style_msg = winrust_common::style::msg();
+    let taskbar_msg = crate::tray_icon::taskbar_created_message();
+    if crate::sys::is_admin() {
         use windows_sys::Win32::UI::WindowsAndMessaging::{ChangeWindowMessageFilterEx, MSGFLT_ALLOW};
-        unsafe { ChangeWindowMessageFilterEx(hwnd.cast(), activate_msg, MSGFLT_ALLOW, std::ptr::null_mut()) };
+        if activate_msg != 0 {
+            // A standard launch must be able to wake this elevated tray window.
+            // Allow only the registered, payload-free show request on this HWND.
+            unsafe { ChangeWindowMessageFilterEx(hwnd.cast(), activate_msg, MSGFLT_ALLOW, std::ptr::null_mut()) };
+        }
+        if style_msg != 0 {
+            // Unelevated rust-settings / topbar broadcast WinRustStyleChanged; UIPI drops it otherwise (#2886).
+            unsafe { ChangeWindowMessageFilterEx(hwnd.cast(), style_msg, MSGFLT_ALLOW, std::ptr::null_mut()) };
+        }
+        if taskbar_msg != 0 {
+            unsafe { ChangeWindowMessageFilterEx(hwnd.cast(), taskbar_msg, MSGFLT_ALLOW, std::ptr::null_mut()) };
+        }
     }
 
     let minimized = std::cell::Cell::new(false);
@@ -44,9 +55,14 @@ pub(crate) fn run_loop(app: Rc<App>, show: bool) {
                 a.refresh_system_theme();
                 None
             }
-            m if m == winrust_common::style::msg() => {
+            m if style_msg != 0 && m == style_msg => {
                 winrust_common::style::reload();
                 a.apply_theme();
+                a.update_tray_meter();
+                None
+            }
+            m if taskbar_msg != 0 && m == taskbar_msg => {
+                a.restore_tray_icon();
                 None
             }
             WM_ERASEBKGND => Some(1),
@@ -57,6 +73,7 @@ pub(crate) fn run_loop(app: Rc<App>, show: bool) {
             },
             WM_DISPLAYCHANGE => {
                 single::ensure_on_screen(hwnd);
+                a.update_tray_meter();
                 None
             }
             WM_SIZE => {
@@ -97,7 +114,13 @@ pub(crate) fn run_loop(app: Rc<App>, show: bool) {
                 Some(0)
             }
             WM_MOUSEWHEEL => {
-                a.on_wheel(((w >> 16) & 0xFFFF) as i16);
+                let delta = ((w >> 16) & 0xFFFF) as i16;
+                // Shift turns the wheel sideways, as in Explorer: down goes right
+                if w & MK_SHIFT != 0 { a.on_hwheel(delta.saturating_neg()) } else { a.on_wheel(delta) }
+                Some(0)
+            }
+            WM_MOUSEHWHEEL => {
+                a.on_hwheel(((w >> 16) & 0xFFFF) as i16);
                 Some(0)
             }
             winrust_common::touch::WM_GESTURENOTIFY => unsafe {
@@ -127,6 +150,14 @@ pub(crate) fn run_loop(app: Rc<App>, show: bool) {
                 a.on_gathered();
                 Some(0)
             }
+            STARTUP_READ => {
+                a.on_startup_read();
+                Some(0)
+            }
+            STARTUP_SET => {
+                a.on_startup_set();
+                Some(0)
+            }
             WM_TIMER if w == REPAINT_TIMER => unsafe {
                 KillTimer(hwnd, w);
                 InvalidateRect(hwnd, std::ptr::null(), 0);
@@ -144,7 +175,8 @@ pub(crate) fn run_loop(app: Rc<App>, show: bool) {
             }
             WM_CTLCOLOREDIT => unsafe {
                 // поле поиска: цвета как у плашки в шапке
-                let th = a.ui.borrow().th;
+                let Ok(ui) = a.ui.try_borrow() else { return None };
+                let th = ui.th;
                 winapi::um::wingdi::SetTextColor(w as _, th.text.c());
                 winapi::um::wingdi::SetBkColor(w as _, th.panel.c());
                 Some(a.edit_brush.get())
@@ -231,10 +263,16 @@ pub(crate) fn run_loop(app: Rc<App>, show: bool) {
     })
     .unwrap();
     let a = app.clone();
-    let _search_keys = nwg::bind_raw_event_handler(&app.search.handle, 0x10002, move |_, msg, w, _| -> Option<isize> {
+    let _search_keys = nwg::bind_raw_event_handler(&app.search.handle, 0x10002, move |edit, msg, w, _| -> Option<isize> {
         match (msg, w) {
             (WM_GETDLGCODE, _) => Some(EDIT_KEYS),
             (WM_CHAR, 9 | 13 | 27) => Some(0),
+            (WM_CHAR, winrust_common::edits::CTRL_BACKSPACE) => {
+                if a.search.selection().end > 0 { // avoid EN_CHANGE and a list rebuild when there is nothing to delete
+                    unsafe { winrust_common::edits::delete_word(edit.cast()) };
+                }
+                Some(0)
+            }
             (WM_KEYDOWN, _) => a.on_search_key(hwnd, w as u32).then_some(0),
             _ => None,
         }
