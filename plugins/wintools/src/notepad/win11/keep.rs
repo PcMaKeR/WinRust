@@ -60,10 +60,15 @@ pub fn clear(session: &Path) {
     }
 }
 
-/// Tabs will not be kept any more. The windows have theirs; what nobody has seen since its window went comes into this one.
-pub fn clear_all(session: &Path) {
+/// Tabs will not be kept any more. The windows have theirs; what nobody has seen since its window went comes into this one. False:
+/// the session itself has no owner and cannot be read now, so nothing is deleted.
+pub fn clear_all(session: &Path) -> bool {
+    if !OWNS_SESSION.get() && claim(session).is_some() && !add(session, &mut None) && session.join(MANIFEST_FILE).exists() {
+        return false;
+    }
     take_left();
     folders(session).iter().filter(|dir| claim(dir).is_none()).for_each(|dir| remove(dir));
+    true
 }
 
 /// WM_DESTROY: tabs that another window gives away now would go down with this one, and its own folder is free for the next start.

@@ -105,7 +105,13 @@ pub unsafe extern "system" fn tab_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             tab_menu::open(h, lp);
             return 0;
         }
-        WM_DESTROY => names::tip(h, false),
+        WM_DESTROY => {
+            names::tip(h, false);
+            if held {
+                HELD.set(0); // WM_CAPTURECHANGED may not come any more
+                handover::again();
+            }
+        }
         _ => return unsafe { DefSubclassProc(h, msg, wp, lp) },
     }
     let was = strip::hot(h);
@@ -116,6 +122,15 @@ pub unsafe extern "system" fn tab_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         if let Some(left) = left {
             redraw(left as HWND);
         }
+    }
+    done
+}
+
+/// Subclass 66 of every tab, the "+" and the arrows: a press on one that is let go outside it would leave the keyboard there.
+pub unsafe extern "system" fn let_go(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
+    let done = unsafe { DefSubclassProc(h, msg, wp, lp) };
+    if msg == WM_LBUTTONUP && unsafe { GetFocus() } == h {
+        unsafe { SetFocus(edit()) };
     }
     done
 }

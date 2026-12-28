@@ -92,20 +92,20 @@ pub(super) fn close_all() {
     if !super::win11::close_waited() { return; }
     if session_enabled() {
         unsafe { KillTimer(main_h(), SAVE_TIMER) };
+        super::win11::CLOSING.set(true);
         if persist_session() && super::win11::given_away() {
             unsafe { DestroyWindow(main_h()) };
             return;
         }
     }
+    let asked = DOCS.with_borrow(Clone::clone).iter().any(|d| modified(d.edit as HWND)); // win11
     for i in 0..DOCS.with_borrow(Vec::len) {
         if modified(DOCS.with_borrow(|d| d[i].edit) as HWND) {
             switch(i);
-            if !may_discard() {
-                return;
-            }
+            if !may_discard() { return super::win11::CLOSING.set(false); }
         }
     }
-    if !OWNS_SESSION.get() { clear_session(); } // win11: each was asked about
+    if asked && !OWNS_SESSION.get() { clear_session(); } // win11: saved files alone wait for the next start
     unsafe { DestroyWindow(main_h()) };
 }
 

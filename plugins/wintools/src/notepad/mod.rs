@@ -52,6 +52,7 @@ pub fn run(path: Option<PathBuf>) {
     wrap::load();
     let h = window("wintools-notepad", "", 860, 600, proc, MAIN, 0);
     let restored = owns && session_enabled() && restore_session();
+    let _session_lock = _session_lock.filter(|_| OWNS_SESSION.get()); // win11: what this window could not read another one may take
     let restored = (owns || path.is_none()) && win11::take_left() || restored;
     if !restored {
         // Keep a failed restore's session.tsv untouched until the user edits, opens or saves.

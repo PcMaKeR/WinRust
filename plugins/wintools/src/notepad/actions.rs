@@ -221,7 +221,9 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         }
         WM_TIMER if wp == SAVE_TIMER => {
             unsafe { KillTimer(h, SAVE_TIMER) };
-            persist_session();
+            if !persist_session() {
+                schedule_save(); // win11: tried again, but not while tabs are not kept
+            }
         }
         WM_CLOSE => close_all(),
         WM_QUERYENDSESSION => {

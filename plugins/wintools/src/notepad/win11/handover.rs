@@ -2,7 +2,7 @@
 use super::super::{state::*, tabs::{WM_SHOW_ME, open}};
 use super::{keep::WAITED, options, tab_proc};
 use crate::gui::*;
-use std::{cell::RefCell, ffi::OsString, os::windows::ffi::{OsStrExt, OsStringExt}, path::{Path, PathBuf}};
+use std::{cell::{Cell, RefCell}, ffi::OsString, os::windows::ffi::{OsStrExt, OsStringExt}, path::{Path, PathBuf}};
 use windows_sys::Win32::{Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute}, System::{DataExchange::COPYDATASTRUCT, SystemInformation::GetTickCount, Threading::GetCurrentThreadId}};
 use winrust_common::proc;
 
@@ -11,7 +11,10 @@ const MOST: usize = 64 << 10; // bytes
 pub const LATEST: u32 = 1900; // ms: whoever asks waits for 2000 and then does it alone, so a later answer would do it twice
 pub const OPEN: u32 = WM_APP + 60; // posted to ourselves
 
-thread_local!(static WAITING: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) });
+thread_local! {
+    static WAITING: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+    pub static CLOSING: Cell<bool> = const { Cell::new(false) }; // the window closes, and what it took now would go with it
+}
 
 /// The Notepad windows of this desktop, the front one first. All at once: a walk with FindWindowExW ends early where one closes.
 pub fn notepads() -> Vec<HWND> {
@@ -71,11 +74,11 @@ fn unpack(bytes: &[u8]) -> Option<(u32, PathBuf)> {
     path.is_absolute().then_some((u32::from_le_bytes(*sent), path))
 }
 
-/// Nothing that comes from outside may open a tab under a question, in a menu, or while something is dragged.
+/// Nothing that comes from outside may open a tab under a question, in a menu, while something is dragged or when the window closes.
 pub fn free() -> bool {
     let mut g = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..unsafe { std::mem::zeroed() } };
     let busy = GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE | GUI_INMOVESIZE;
-    unsafe { IsWindowEnabled(main_h()) != 0 && GetGUIThreadInfo(GetCurrentThreadId(), &mut g) != 0 && g.flags & busy == 0 && !tab_proc::held() }
+    unsafe { !CLOSING.get() && IsWindowEnabled(main_h()) != 0 && GetGUIThreadInfo(GetCurrentThreadId(), &mut g) != 0 && g.flags & busy == 0 && !tab_proc::held() }
 }
 
 /// WM_COPYDATA. 1: the file will open here, but not before the answer is out, for a box about it would keep the other one waiting.
@@ -168,6 +171,9 @@ mod tests {
             unsafe { EnableWindow(h, 0) };
             assert_eq!(ask(&b, 0), 0, "under a question");
             unsafe { EnableWindow(h, 1) };
+            CLOSING.set(true);
+            assert_eq!(ask(&b, 0), 0, "it closes");
+            CLOSING.set(false);
             send(tab, WM_LBUTTONDOWN, 0, 0x10_0010);
             assert_eq!(ask(&b, 0), 0, "a tab is dragged");
             send(tab, WM_LBUTTONUP, 0, 0x10_0010);

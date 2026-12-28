@@ -32,7 +32,7 @@ mod whole;
 pub use options::own_style;
 pub(super) use commands::{command, keys};
 pub(super) use find_card::{focus_text, open as find_card};
-pub(super) use handover::{notepads, to_running};
+pub(super) use handover::{CLOSING, notepads, to_running};
 pub(super) use keep::{clear, clear_all, close_waited, given_away, saves_in, take_left};
 #[cfg(test)]
 pub(super) use whole::messages;
@@ -83,6 +83,9 @@ pub(super) fn attach(h: HWND) {
         for id in menu_bar::BUTTONS {
             SetWindowSubclass(GetDlgItem(h, id as i32), Some(menu_bar::button_proc), 63, id);
         }
+        for id in [PLUS, PREVIOUS, NEXT] {
+            SetWindowSubclass(GetDlgItem(h, id as i32), Some(tab_proc::let_go), 66, 0);
+        }
         // these two end with the thread
         SetWindowsHookExW(WH_CBT, Some(menu_popup::born), std::ptr::null_mut(), GetCurrentThreadId());
         SetWindowsHookExW(WH_MSGFILTER, Some(menu_bar::filter), std::ptr::null_mut(), GetCurrentThreadId());
@@ -95,6 +98,7 @@ pub(super) fn attach(h: HWND) {
 pub(super) fn tab_made(tab: HWND, edit: HWND) {
     unsafe {
         SetWindowSubclass(tab, Some(tab_proc::tab_proc), 61, 0);
+        SetWindowSubclass(tab, Some(tab_proc::let_go), 66, 0);
         SetWindowSubclass(edit, Some(menu_bar::text_proc), 64, 0);
     }
     names::tip(tab, true);
