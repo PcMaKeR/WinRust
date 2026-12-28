@@ -17,8 +17,9 @@ pub fn t<'a>(en: &'a str, pt: &'a str) -> &'a str {
 /// The same rule as WinRust: its lang.txt, else the language of Windows.
 fn lang(file: &str, windows: u16) -> String { file.get(..2).map_or_else(|| match windows & 0x3FF { 0x16 => "pt", 0x1F => "tr", _ => "en" }.into(), str::to_lowercase) }
 
-/// "50%"; Turkish puts the sign first.
-pub fn percent(v: f64) -> String { t("{}%", "{}%").replace("{}", &format!("{v:.0}")) }
+/// "50%" and "-50%"; in Turkish "%50" and "-%50".
+pub fn percent(v: f64) -> String { signed(t("{}%", "{}%"), v) }
+fn signed(text: &str, v: f64) -> String { format!("{}{}", if v < 0.0 { "-" } else { "" }, text.replace("{}", &format!("{:.0}", v.abs()))) }
 
 /// errors.log ao lado do programa, no maximo uns 64 KB. So o lugar do erro, nunca nome de musica ou de pasta.
 pub fn log(text: &str) {

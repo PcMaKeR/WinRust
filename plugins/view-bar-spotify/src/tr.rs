@@ -70,6 +70,11 @@ mod tests {
         for (file, windows, want) in [("tr", 0x409, "tr"), ("TR_tr", 0x409, "tr"), ("en", 0x41F, "en"), ("", 0x41F, "tr"), ("", 0x416, "pt"), ("", 0x409, "en")] { assert_eq!(crate::lang(file, windows), want, "{file} {windows:x}") }
     }
 
+    #[test]
+    fn percent() {
+        for (text, v, want) in [("%{}", 50.0, "%50"), ("%{}", -12.0, "-%12"), ("{}%", -12.0, "-12%")] { assert_eq!(crate::signed(text, v), want) }
+    }
+
     /// The mod file is there three times: in the store, for install.ps1 and in Turkish. All start the same programs.
     #[test]
     fn mod_files_agree() {
