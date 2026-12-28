@@ -75,10 +75,14 @@ fn is_ytm(id: &str) -> bool {
 
 fn rank(id: &str) -> u8 { let low = id.to_lowercase(); if is_ytm(id) { 0 } else if BROWSERS.iter().any(|b| low.contains(b.0)) { 1 } else { 2 } }
 
+/// A player's id, and how many before it in Windows' list have the same one. Sessions cannot be compared: a change of the list makes them all new, in the same order.
+type Id = (String, usize);
+
 /// Playing: YouTube Music, then a browser, then any other; of two alike, the one on show. Nothing plays: the one on show, else a paused YouTube Music.
-fn choose<'a, S>(all: &'a [(S, String, bool)], shown: Option<&String>) -> Option<&'a (S, String, bool)> {
-    let last = |s: &&(S, String, bool)| Some(&s.1) == shown;
-    all.iter().filter(|s| s.2).min_by_key(|s| (rank(&s.1), !last(s))).or_else(|| all.iter().find(last)).or_else(|| all.iter().find(|s| is_ytm(&s.1)))
+fn choose<'a, S>(all: &'a [(S, Id, bool)], shown: Option<&Id>) -> Option<&'a (S, Id, bool)> {
+    // places from the one on show: it moves up when an earlier one with its id closes
+    let far = |s: &&(S, Id, bool)| shown.filter(|n| n.0 == s.1.0).map_or(usize::MAX, |n| n.1.abs_diff(s.1.1));
+    all.iter().filter(|s| s.2).min_by_key(|s| (rank(&s.1.0), far(s))).or_else(|| all.iter().filter(|s| far(s) < usize::MAX || is_ytm(&s.1.0)).min_by_key(far))
 }
 
 fn now() -> i64 { let f = unsafe { GetSystemTimeAsFileTime() }; ((f.dwHighDateTime as i64) << 32) | f.dwLowDateTime as i64 }
@@ -96,7 +100,7 @@ macro_rules! wait {
     }};
 }
 
-struct Reader { manager: Manager, all: Vec<(Session, String, [i64; 3])>, id: Option<String>, owner: Option<String>, name: String, read: bool, list: bool, seek: i64, again: Option<Instant>, snap: Snap, size: u32 }
+struct Reader { manager: Manager, all: Vec<(Session, Id, [i64; 3])>, id: Option<Id>, owner: Option<Id>, name: String, read: bool, list: bool, seek: i64, again: Option<Instant>, snap: Snap, size: u32 }
 
 /// changed(true) quando a musica ou a capa mudou.
 pub fn start(cover_size: u32, changed: impl Fn(bool) + Send + 'static) {
@@ -171,13 +175,14 @@ impl Reader {
         }
         for s in self.manager.GetSessions()? {
             let (a, b, c) = (tx.clone(), tx.clone(), tx.clone());
-            let Ok(id) = s.SourceAppUserModelId() else { continue };
+            let Ok(id) = s.SourceAppUserModelId().map(|i| i.to_string_lossy()) else { continue };
+            let n = self.all.iter().filter(|s| s.1.0 == id).count();
             let t = [
                 s.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| { let _ = a.send(Msg::State); Ok(()) })).unwrap_or_default(),
                 s.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| { let _ = b.send(Msg::State); Ok(()) })).unwrap_or_default(),
                 s.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| { let _ = c.send(Msg::Track); Ok(()) })).unwrap_or_default(),
             ];
-            self.all.push((s, id.to_string_lossy(), t));
+            self.all.push((s, (id, n), t));
         }
         Ok(())
     }
@@ -194,10 +199,10 @@ impl Reader {
 
     fn read_state(&mut self, tx: &Sender<Msg>) -> Result<bool> {
         let ids: Vec<String> = self.manager.GetSessions()?.into_iter().filter_map(|s| s.SourceAppUserModelId().ok()).map(|s| s.to_string_lossy()).collect();
-        if self.list || !ids.iter().eq(self.all.iter().map(|s| &s.1)) { self.watch(tx)?; self.list = false }
+        if self.list || !ids.iter().eq(self.all.iter().map(|s| &s.1.0)) { self.watch(tx)?; self.list = false }
 
         let live = |s: &Session| s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|p| p == Status::Playing);
-        let mine: Vec<_> = self.all.iter().filter(|s| ours(&s.1)).map(|s| (s.0.clone(), s.1.clone(), live(&s.0))).collect();
+        let mine: Vec<_> = self.all.iter().filter(|s| ours(&s.1.0)).map(|s| (s.0.clone(), s.1.clone(), live(&s.0))).collect();
         let next = choose(&mine, self.id.as_ref()).cloned();
         let id = next.as_ref().map(|s| s.1.clone());
         if id != self.id { (self.read, self.seek) = (true, 0) }
@@ -210,7 +215,7 @@ impl Reader {
             (n.title, n.artist, n.album, n.cover, n.color) = Default::default();
             track = true;
         }
-        (self.id, n.id) = (id.clone(), id);
+        (self.id, n.id) = (id.clone(), id.map(|i| i.0));
         let Some((s, _, _)) = next else { n.playing = false; return Ok(false) };
         let i = s.GetPlaybackInfo()?;
         n.playing = i.PlaybackStatus()? == Status::Playing;
@@ -297,8 +302,8 @@ mod tests {
     #[test]
     fn chooses_the_player() {
         let pick = |all: &[(&str, bool)], shown: Option<&str>| {
-            let all: Vec<_> = all.iter().map(|(id, on)| ((), id.to_string(), *on)).collect();
-            choose(&all, shown.map(String::from).as_ref()).map(|s| s.1.clone())
+            let all: Vec<_> = all.iter().map(|(id, on)| ((), (id.to_string(), 0), *on)).collect();
+            choose(&all, shown.map(|id| (id.to_string(), 0)).as_ref()).map(|s| s.1.0.clone())
         };
         let (app, edge, chrome, other) = (YTM[0].0, "MSEdge", "Chrome", "Spotify.exe");
         let got = |id: &str| Some(id.to_string());
@@ -310,5 +315,14 @@ mod tests {
         assert_eq!(pick(&[(app, false), (edge, false)], Some(edge)), got(edge)); // paused: stays
         assert_eq!(pick(&[(edge, false), (app, false)], None), got(app));
         assert_eq!(pick(&[(edge, false), (other, false)], None), None);
+        // two players with one id, like two windows of a program: the place of the one chosen
+        let alike = |on: &[bool], shown: usize| {
+            let all: Vec<_> = on.iter().enumerate().map(|(n, on)| ((), (edge.to_string(), n), *on)).collect();
+            choose(&all, Some(&(edge.to_string(), shown))).map(|s| s.1.1)
+        };
+        assert_eq!(alike(&[false, true], 0), Some(1));
+        assert_eq!(alike(&[false, false], 1), Some(1)); // paused: stays
+        assert_eq!(alike(&[true, true], 1), Some(1)); // no jumping
+        assert_eq!(alike(&[false], 1), Some(0)); // the first one closed
     }
 }
