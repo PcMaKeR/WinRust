@@ -27,6 +27,10 @@ use session::{enabled as session_enabled, restore_session};
 use state::{DOCS, OWNS_SESSION, RESTORING, titles};
 use tabs::{hand_over, new_tab, open, switch, tab_of};
 use crate::gui::*;
+#[cfg(not(test))]
+use crate::gui::run as messages; // win11
+#[cfg(test)]
+use win11::messages;
 use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
 use std::path::PathBuf;
 
@@ -48,6 +52,7 @@ pub fn run(path: Option<PathBuf>) {
     wrap::load();
     let h = window("wintools-notepad", "", 860, 600, proc, MAIN, 0);
     let restored = owns && session_enabled() && restore_session();
+    let restored = (owns || path.is_none()) && win11::take_left() || restored;
     if !restored {
         // Keep a failed restore's session.tsv untouched until the user edits, opens or saves.
         RESTORING.set(true);
@@ -72,7 +77,7 @@ pub fn run(path: Option<PathBuf>) {
         }
     }
     let ctrl = |k: u16, id| (true, k, id);
-    crate::gui::run(h, &[
+    messages(h, &[
         ctrl(b'N' as u16, 1), ctrl(b'O' as u16, 2), ctrl(b'S' as u16, 3), ctrl(b'F' as u16, 6), (false, VK_F3, 7), ctrl(b'G' as u16, 26), (false, VK_F5, 27), ctrl(b'A' as u16, 8), ctrl(b'P' as u16, 9),
         ctrl(b'W' as u16, 10), ctrl(b'H' as u16, 13), ctrl(b'Y' as u16, 12), ctrl(VK_OEM_PLUS, 15), ctrl(VK_OEM_MINUS, 16), ctrl(b'0' as u16, 17), ctrl(VK_TAB, 18),
         ctrl(SHIFT | b'S' as u16, 4), ctrl(SHIFT | b'T' as u16, 29), ctrl(SHIFT | VK_TAB, 20),

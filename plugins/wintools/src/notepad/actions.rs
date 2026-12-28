@@ -225,7 +225,7 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         }
         WM_CLOSE => close_all(),
         WM_QUERYENDSESSION => {
-            if OWNS_SESSION.get() && session_enabled() {
+            if session_enabled() { // win11: a second window saves too
                 unsafe { KillTimer(h, SAVE_TIMER) };
                 if persist_session() {
                     return 1;

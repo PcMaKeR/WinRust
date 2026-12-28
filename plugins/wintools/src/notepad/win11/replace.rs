@@ -1,6 +1,6 @@
 //! What the find card does to the text, and what is told about it.
 use super::super::{codec::{place_after, replace_all}, moves, state::*};
-use super::{find_card, status};
+use super::{find_card, plain, status};
 use crate::{gui::*, richedit::*};
 use windows_sys::Win32::UI::Controls::Dialogs::{FR_DOWN, FR_MATCHCASE};
 use winrust_common::{t, tf};
@@ -44,7 +44,7 @@ pub fn all() {
         return find_card::open(false);
     }
     let e = edit();
-    let old = text(e).replace("\r\n", "\n").replace('\r', "\n");
+    let old = plain(e);
     let (new, n) = replace_all(&old, &what, &with, CASE.get());
     if n == 0 {
         return found(None, false);

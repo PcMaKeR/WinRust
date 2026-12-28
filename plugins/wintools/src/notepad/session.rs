@@ -1,5 +1,5 @@
 use super::codec::{MAX, decode, mostly_lf};
-use super::session_store::{Payload, SaveTab, base_file, clear_session_in, enabled_in, load_session_in, save_session_in, set_enabled_in, tab_file};
+use super::session_store::{LoadedTab, Payload, SaveTab, base_file, clear_session_in, enabled_in, load_session_in, save_session_in, set_enabled_in, tab_file};
 use super::state::*;
 use super::tabs::{new_tab, switch};
 use crate::gui::*;
@@ -16,7 +16,7 @@ impl Drop for SessionLock {
     }
 }
 
-struct SessionIoLock(HANDLE);
+pub(super) struct SessionIoLock(HANDLE);
 
 impl Drop for SessionIoLock {
     fn drop(&mut self) {
@@ -27,13 +27,13 @@ impl Drop for SessionIoLock {
     }
 }
 
-fn dir_hash(dir: &std::path::Path) -> u64 {
+pub(super) fn dir_hash(dir: &std::path::Path) -> u64 {
     super::tabs::norm_key(&dir.to_string_lossy())
         .bytes()
         .fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
-fn lock_session_io(dir: &std::path::Path) -> Option<SessionIoLock> {
+pub(super) fn lock_session_io(dir: &std::path::Path) -> Option<SessionIoLock> {
     let name = format!("Local\\WinRustNotepadSessionIo-{:016x}", dir_hash(dir));
     let h = unsafe { CreateMutexW(std::ptr::null(), 0, w(&name).as_ptr()) };
     if h.is_null() {
@@ -49,8 +49,12 @@ fn lock_session_io(dir: &std::path::Path) -> Option<SessionIoLock> {
 }
 
 pub(super) fn claim_session_owner() -> Option<SessionLock> {
-    let dir = session_dir()?;
-    let name = format!("Local\\WinRustNotepadSession-{:016x}", dir_hash(&dir));
+    claim(&session_dir()?)
+}
+
+/// None: another window has `dir`. (win11: every window has a folder)
+pub(super) fn claim(dir: &std::path::Path) -> Option<SessionLock> {
+    let name = format!("Local\\WinRustNotepadSession-{:016x}", dir_hash(dir));
     let h = unsafe { CreateMutexW(std::ptr::null(), 0, w(&name).as_ptr()) };
     if h.is_null() {
         return None;
@@ -63,10 +67,10 @@ pub(super) fn claim_session_owner() -> Option<SessionLock> {
 }
 
 #[cfg(test)]
-use super::close_tests::session_dir;
+pub(super) use super::close_tests::session_dir;
 
 #[cfg(not(test))]
-fn session_dir() -> Option<PathBuf> {
+pub(super) fn session_dir() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("WinRust").join("notepad-session"))
 }
 
@@ -77,11 +81,11 @@ pub(super) fn enabled() -> bool {
 pub(super) fn clear_session() {
     let Some(dir) = session_dir() else { return };
     let Some(_io) = lock_session_io(&dir) else { return };
-    clear_session_in(&dir);
+    super::win11::clear(&dir);
 }
 
 pub(super) fn persist_session() -> bool {
-    if RESTORING.get() || !OWNS_SESSION.get() {
+    if RESTORING.get() {
         return false;
     }
     let Some(dir) = session_dir() else { return false };
@@ -89,6 +93,7 @@ pub(super) fn persist_session() -> bool {
     if !enabled_in(&dir) {
         return false;
     }
+    let Some(dir) = super::win11::saves_in(dir) else { return false };
     let docs = DOCS.with_borrow(Clone::clone);
     if docs.is_empty() {
         clear_session_in(&dir);
@@ -131,7 +136,7 @@ pub(super) fn persist_session() -> bool {
 }
 
 pub(super) fn schedule_save() {
-    if RESTORING.get() || !OWNS_SESSION.get() || !enabled() {
+    if RESTORING.get() || !enabled() { // win11: a second window saves too
         return;
     }
     unsafe { SetTimer(main_h(), SAVE_TIMER, 1500, None) };
@@ -142,19 +147,15 @@ pub(super) fn toggle_restore_session() {
     let next = {
         let Some(_io) = lock_session_io(&dir) else { return };
         let next = !enabled_in(&dir);
+        if !next {
+            super::win11::clear_all(&dir);
+        }
         if set_enabled_in(&dir, next).is_err() {
             return;
         }
         next
     };
-    if OWNS_SESSION.get() {
-        if next {
-            let _ = persist_session();
-        } else {
-            unsafe { KillTimer(main_h(), SAVE_TIMER) };
-        }
-        return;
-    }
+    on_session_sync(next); // win11: every window saves, so the others hear of it too
     let class = w("wintools-notepad");
     let me = main_h();
     let mut prev: HWND = std::ptr::null_mut();
@@ -170,7 +171,7 @@ pub(super) fn toggle_restore_session() {
 }
 
 pub(super) fn on_session_sync(on: bool) {
-    if !OWNS_SESSION.get() || RESTORING.get() {
+    if RESTORING.get() { // win11: a second window saves too
         return;
     }
     if on && enabled() {
@@ -193,6 +194,25 @@ fn push_restored_tab(text: &str, is_mod: bool, path: Option<PathBuf>, enc: super
     });
 }
 
+/// Makes a tab of a saved one. False: its file cannot be read now. (win11: for the tabs of other windows too)
+pub(super) fn restore_tab(t: LoadedTab) -> bool {
+    if !t.modified {
+        let Some(p) = t.path else {
+            push_restored_tab(t.text.as_deref().unwrap_or_default(), false, None, t.enc, t.lf, None, t.text_id, 0);
+            return true;
+        };
+        let Ok(meta) = fs::metadata(&p) else { return false };
+        if meta.len() > MAX { return false; }
+        let Ok(bytes) = fs::read(&p) else { return false };
+        let Some((s, enc)) = decode(&bytes) else { return false };
+        let lf = mostly_lf(&s);
+        push_restored_tab(&s, false, Some(p), enc, lf, Some(bytes), 0, 0);
+    } else {
+        push_restored_tab(t.text.as_deref().unwrap_or_default(), true, t.path, t.enc, t.lf, t.disk, t.text_id, t.base_id);
+    }
+    true
+}
+
 pub(super) fn restore_session() -> bool {
     let Some(dir) = session_dir() else { return false };
     if !OWNS_SESSION.get() {
@@ -208,7 +228,7 @@ pub(super) fn restore_session() -> bool {
         return false;
     };
     if saved.busy {
-        OWNS_SESSION.set(false); // this window leaves the files as they are; closing it asks about unsaved text
+        OWNS_SESSION.set(false); // this window leaves the files as they are and saves as a second one does (win11)
     }
     struct RestoreGuard;
     impl Drop for RestoreGuard {
@@ -222,22 +242,7 @@ pub(super) fn restore_session() -> bool {
     NEXT_DOC_ID.set(NEXT_DOC_ID.get().max(max_id.saturating_add(1)));
     let mut restored_active = 0usize;
     for (idx, t) in saved.tabs.into_iter().enumerate() {
-        if !t.modified {
-            let Some(p) = t.path else {
-                push_restored_tab(t.text.as_deref().unwrap_or_default(), false, None, t.enc, t.lf, None, t.text_id, 0);
-                if idx == saved.active { restored_active = DOCS.with_borrow(Vec::len) - 1; }
-                continue;
-            };
-            let Ok(meta) = fs::metadata(&p) else { continue };
-            if meta.len() > MAX { continue; }
-            let Ok(bytes) = fs::read(&p) else { continue };
-            let Some((s, enc)) = decode(&bytes) else { continue };
-            let lf = mostly_lf(&s);
-            push_restored_tab(&s, false, Some(p), enc, lf, Some(bytes), 0, 0);
-        } else {
-            push_restored_tab(t.text.as_deref().unwrap_or_default(), true, t.path, t.enc, t.lf, t.disk, t.text_id, t.base_id);
-        }
-        if idx == saved.active { restored_active = DOCS.with_borrow(Vec::len) - 1; }
+        if restore_tab(t) && idx == saved.active { restored_active = DOCS.with_borrow(Vec::len) - 1; }
     }
     let count = DOCS.with_borrow(Vec::len);
     if count == 0 {

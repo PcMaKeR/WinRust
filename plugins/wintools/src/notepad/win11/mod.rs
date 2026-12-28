@@ -8,6 +8,9 @@ mod find_tests;
 mod find_view;
 mod frame;
 mod handover;
+mod keep;
+#[cfg(test)]
+mod keep_tests;
 mod look;
 mod menu_bar;
 mod menu_draw;
@@ -23,11 +26,16 @@ mod status;
 mod strip;
 mod tab_menu;
 mod tab_proc;
+#[cfg(test)]
+mod whole;
 
 pub use options::own_style;
 pub(super) use commands::{command, keys};
 pub(super) use find_card::{focus_text, open as find_card};
 pub(super) use handover::to_running;
+pub(super) use keep::{clear, clear_all, close_waited, given_away, saves_in, take_left};
+#[cfg(test)]
+pub(super) use whole::messages;
 pub(super) use names::spoken;
 pub(super) use options::wraps;
 pub(super) use page_setup::{PRINTER, area};
@@ -124,6 +132,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usi
             handover::open_waiting();
             return 0;
         }
+        keep::TAKE => return keep::take(wp, lp),
+        WM_DESTROY => keep::over(),
         WM_ENABLE if wp != 0 => handover::again(),
         WM_EXITMENULOOP | WM_EXITSIZEMOVE => handover::again(),
         WM_TIMER if wp == status::OVER => {
@@ -175,6 +185,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usi
 /// Whether a control of ours is there and switched on, be the window itself in sight or not.
 fn shown(h: HWND) -> bool {
     unsafe { GetWindowLongW(h, GWL_STYLE) as u32 & WS_VISIBLE != 0 }
+}
+
+/// The text with one letter for each line end.
+fn plain(edit: HWND) -> String {
+    text(edit).replace("\r\n", "\n").replace('\r', "\n")
 }
 
 /// The answer to a WM_CTLCOLOR*: the ink and what is behind it.

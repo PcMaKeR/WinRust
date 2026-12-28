@@ -65,10 +65,8 @@ pub(super) fn close_tab(i: usize) {
         return;
     }
     if DOCS.with_borrow(Vec::len) == 1 {
-        if OWNS_SESSION.get() {
-            unsafe { KillTimer(main_h(), SAVE_TIMER) };
-            clear_session();
-        }
+        unsafe { KillTimer(main_h(), SAVE_TIMER) };
+        clear_session(); // win11: a second window's too
         unsafe { DestroyWindow(main_h()) };
         return;
     }
@@ -91,9 +89,10 @@ pub(super) fn close_tab(i: usize) {
 }
 
 pub(super) fn close_all() {
-    if OWNS_SESSION.get() && session_enabled() {
+    if !super::win11::close_waited() { return; }
+    if session_enabled() {
         unsafe { KillTimer(main_h(), SAVE_TIMER) };
-        if persist_session() {
+        if persist_session() && super::win11::given_away() {
             unsafe { DestroyWindow(main_h()) };
             return;
         }
@@ -106,6 +105,7 @@ pub(super) fn close_all() {
             }
         }
     }
+    if !OWNS_SESSION.get() { clear_session(); } // win11: each was asked about
     unsafe { DestroyWindow(main_h()) };
 }
 

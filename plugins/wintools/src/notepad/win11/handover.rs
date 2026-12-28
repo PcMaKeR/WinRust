@@ -1,6 +1,6 @@
 //! A file opened in a file manager goes into a tab of the Notepad that is open already, unless the gear's menu says otherwise.
 use super::super::{state::*, tabs::{WM_SHOW_ME, open}};
-use super::{options, tab_proc};
+use super::{keep::WAITED, options, tab_proc};
 use crate::gui::*;
 use std::{cell::RefCell, ffi::OsString, os::windows::ffi::{OsStrExt, OsStringExt}, path::{Path, PathBuf}, ptr::{null, null_mut}};
 use windows_sys::Win32::{Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute}, System::{DataExchange::COPYDATASTRUCT, SystemInformation::GetTickCount, Threading::GetCurrentThreadId}};
@@ -8,7 +8,7 @@ use winrust_common::proc;
 
 const MAGIC: usize = 0x5752_4E51; // WM_COPYDATA's dwData; the number before it is upstream's "is this file open in you?"
 const MOST: usize = 64 << 10; // bytes
-const LATEST: u32 = 1900; // ms: whoever asks waits for 2000 and then does it alone, so a later answer would do it twice
+pub const LATEST: u32 = 1900; // ms: whoever asks waits for 2000 and then does it alone, so a later answer would do it twice
 pub const OPEN: u32 = WM_APP + 60; // posted to ourselves
 
 thread_local!(static WAITING: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) });
@@ -27,8 +27,13 @@ fn file_manager(exe: &str) -> bool {
 
 /// Notepad was started with the file `p`: whether one that runs already takes it.
 pub fn to_running(p: &Path) -> bool {
-    let parent = || proc::parent_ids().get(&std::process::id()).and_then(|&id| proc::exe_name(id));
-    if !options::in_tabs() || !p.is_file() || proc::elevated() || !parent().is_some_and(|exe| file_manager(&exe)) {
+    let ids = proc::parent_ids();
+    let parent = ids.get(&std::process::id()).filter(|id| ids.contains_key(id)); // one that has ended waits for nothing
+    let goes_on = parent.and_then(|&id| proc::exe_name(id)).is_some_and(|exe| file_manager(&exe));
+    if parent.is_some() && !goes_on {
+        WAITED.set(Some(p.into()));
+    }
+    if !goes_on || !options::in_tabs() || !p.is_file() || proc::elevated() {
         return false;
     }
     let here = |&h: &HWND| {
@@ -59,7 +64,7 @@ fn unpack(bytes: &[u8]) -> Option<(u32, PathBuf)> {
 }
 
 /// Nothing that comes from outside may open a tab under a question, in a menu, or while something is dragged.
-fn free() -> bool {
+pub fn free() -> bool {
     let mut g = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..unsafe { std::mem::zeroed() } };
     let busy = GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE | GUI_INMOVESIZE;
     unsafe { IsWindowEnabled(main_h()) != 0 && GetGUIThreadInfo(GetCurrentThreadId(), &mut g) != 0 && g.flags & busy == 0 && !tab_proc::held() }
