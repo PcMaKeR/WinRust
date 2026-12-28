@@ -95,7 +95,7 @@ impl App {
     pub fn open_card(&mut self, w: usize) { self.card.borrow_mut().owner.replace(w); }
 
     pub fn open_player(&self) {
-        if !self.m.process().is_some_and(|p| bars::focus(&p, &self.m.title)) { link(w!("https://music.youtube.com/")) }
+        if !self.m.process().is_some_and(|p| bars::focus(&p, &self.m.title)) && self.m.opens_ytm() { link(w!("https://music.youtube.com/")) }
     }
 
     fn change_volume(&self, step: f32) {

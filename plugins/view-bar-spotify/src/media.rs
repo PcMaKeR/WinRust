@@ -29,6 +29,9 @@ pub struct Snap {
 }
 
 impl Snap {
+    /// With no window to bring forward, a click opens YouTube Music; for another program's player it does nothing.
+    pub fn opens_ytm(&self) -> bool { self.id.as_deref().is_none_or(|id| rank(id) < 2) }
+
     /// 0 a 1: quanto da musica ja tocou agora; 0 quando nao ha duracao (ao vivo).
     pub fn part(&self) -> f64 {
         if self.end <= 0 { return 0.0 }
@@ -281,12 +284,14 @@ mod tests {
             for (id, process) in list {
                 assert_eq!(rank(id), n as u8, "{id}");
                 assert_eq!(Snap { id: Some(id.to_string()), ..Default::default() }.process().as_deref(), Some(*process), "{id}");
+                assert_eq!(Snap { id: Some(id.to_string()), ..Default::default() }.opens_ytm(), n < 2, "{id}");
             }
         }
         // the program's own test player must never lead to the real Spotify
         assert_eq!(Snap { id: Some("SpotifyTest.exe".into()), ..Default::default() }.process().as_deref(), Some("SpotifyTest"));
-        assert_eq!(Snap { id: Some("VideoLAN.VLC_paz6r1rewnh0a!App".into()), ..Default::default() }.process(), None);
-        assert_eq!(Snap::default().process(), None);
+        let vlc = Snap { id: Some("VideoLAN.VLC_paz6r1rewnh0a!App".into()), ..Default::default() };
+        assert_eq!((vlc.process(), vlc.opens_ytm()), (None, false));
+        assert_eq!((Snap::default().process(), Snap::default().opens_ytm()), (None, true));
     }
 
     #[test]
