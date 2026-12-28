@@ -110,7 +110,7 @@ pub(super) fn untitled_for(l: Lang) -> &'static str {
     }
 }
 
-pub(super) fn app_title_for(l: Lang) -> &'static str {
+pub fn app_title_for(l: Lang) -> &'static str {
     match l {
         Lang::Ru => "Блокнот", Lang::En => "Notepad", Lang::Ja => "メモ帳", Lang::Pt => "Bloco de Notas",
         Lang::Zh => "记事本", Lang::Cs => "Poznámkový blok", Lang::Es => "Bloc de notas", Lang::De => "Editor",

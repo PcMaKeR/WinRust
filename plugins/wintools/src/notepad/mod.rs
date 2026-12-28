@@ -18,6 +18,7 @@ mod tabs;
 mod wrap;
 
 pub use codec::{decode, write_atomic};
+pub use state::app_title_for;
 
 use actions::proc;
 use session::{enabled as session_enabled, restore_session};

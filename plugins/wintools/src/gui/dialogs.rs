@@ -173,6 +173,14 @@ mod tests {
     use windows_sys::Win32::UI::Controls::{EM_GETLIMITTEXT, EM_GETSEL, EM_REPLACESEL};
 
     #[test]
+    fn a_message_box_is_called_after_the_tool_that_asks() {
+        use crate::gui::{TOOLS, asker};
+        assert_eq!(asker(0), "WinRust", "no tool chosen yet");
+        assert_eq!(asker(1), "Блокнот");
+        assert!((2..=TOOLS.len()).all(|id| asker(id) != "WinRust")); // in the language of this PC
+    }
+
+    #[test]
     fn prompt_edit_keeps_and_edits_values_past_65536_chars() {
         let hex: String = (0..25_000).map(|i| format!("{:02x}", i & 0xff)).collect::<Vec<_>>().join(" ");
         assert!(hex.len() > 65_536);
