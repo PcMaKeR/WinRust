@@ -165,10 +165,10 @@ pub(crate) fn pages_for(build: impl Fn(usize) -> bool) -> Vec<Page> {
                 rows.extend([
                     head("Windows"),
                     Row::Info(t!("Выпуск", "Edition", ar: "الطبعة", ja: "エディション", pt: "Edição", zh: "发行版", es: "Edición", fr: "Édition", tr: "Sürüm", tw: "發行版本", uk: "Випуск", de: "Edition", pl: "Wydanie").into(), os_name(&reg("ProductName"), build)),
-                    Row::Info(t!("Версия", "Version", ar: "الإصدار", ja: "バージョン", pt: "Versão", zh: "版本", es: "Versión", tr: "Versiyon", tw: "版本", uk: "Версія", fr: "Version", de: "Version", tr: "Sürüm", pl: "Wersja").into(), reg("DisplayVersion")),
+                    Row::Info(t!("Версия", "Version", ar: "الإصدار", ja: "バージョン", pt: "Versão", zh: "版本", es: "Versión", tw: "版本", uk: "Версія", fr: "Version", de: "Version", tr: "Sürüm", pl: "Wersja").into(), reg("DisplayVersion")),
                     Row::Info(t!("Сборка", "Build", ar: "البنية", ja: "ビルド", pt: "Compilação", zh: "内部版本", es: "Compilación", fr: "Numéro de build", tr: "Derleme", tw: "組建", uk: "Збірка", de: "Build", pl: "Kompilacja").into(), reg("CurrentBuild")),
                     head("WinRust"),
-                    Row::Info(t!("Версия", "Version", ar: "الإصدار", ja: "バージョン", pt: "Versão", zh: "版本", es: "Versión", tr: "Versiyon", tw: "版本", uk: "Версія", fr: "Version", de: "Version", tr: "Sürüm", pl: "Wersja").into(), winrust_version()),
+                    Row::Info(t!("Версия", "Version", ar: "الإصدار", ja: "バージョン", pt: "Versão", zh: "版本", es: "Versión", tw: "版本", uk: "Версія", fr: "Version", de: "Version", tr: "Sürüm", pl: "Wersja").into(), winrust_version()),
                     // About keeps installed version visible; update controls live on the WinRust Updates page.
                 ]);
                 rows
