@@ -57,7 +57,7 @@ Clone this repository and run `install.ps1`. Without a ready `app` folder it bui
 | Hover | Open the preview card |
 | Scroll | Change the player volume |
 | Click the progress line | Seek |
-| Click the cover or title | Bring the player's window forward, or open music.youtube.com |
+| Click the cover or title | Bring the player's window forward; if YouTube Music or a browser has none, open music.youtube.com |
 | Drag | Move the widget along the bar |
 | Right-click | Settings |
 
