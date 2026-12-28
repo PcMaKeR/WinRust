@@ -1,6 +1,6 @@
 //! The window's own frame, after rust-settings' chrome.rs: the tabs stand where the title bar was. The caption buttons are painted
 //! here and answered as Windows' own, so snap layouts, the system menu, dragging and double clicks keep working.
-use super::{look::{icons, look}, strip::{self, LEFT}};
+use super::{look::{glyph, look}, strip::{self, LEFT}};
 use super::super::state::*;
 use crate::{anim::mix, draw, gui::*};
 use std::cell::Cell;
@@ -42,7 +42,7 @@ pub unsafe fn message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESU
     let button = matches!(code, HTMINBUTTON | HTMAXBUTTON | HTCLOSE);
     let set = |new| {
         if AT.replace(new) != new {
-            strip::follow();
+            strip::redraw();
         }
     };
     unsafe {
@@ -100,7 +100,7 @@ pub unsafe fn message(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESU
             }
             WM_NCACTIVATE => {
                 ACTIVE.set(wp != 0);
-                strip::follow();
+                strip::redraw();
                 None
             }
             _ => None,
@@ -115,9 +115,8 @@ pub fn paint(dc: HDC, r: RECT) {
         let icon = send(h, WM_GETICON, ICON_SMALL as usize, 0) as HICON;
         DrawIconEx(dc, px(16), px(12), icon, px(16), px(16), 0, std::ptr::null_mut(), DI_NORMAL);
     }
-    let f = icons(10);
     for (code, b) in buttons(r.right) {
-        let glyph = match code {
+        let icon = match code {
             HTMINBUTTON => "\u{E921}",
             HTMAXBUTTON if unsafe { IsZoomed(h) } != 0 => "\u{E923}",
             HTMAXBUTTON => "\u{E922}",
@@ -134,7 +133,7 @@ pub fn paint(dc: HDC, r: RECT) {
             draw::fill(dc, &b, if held == code { pressed } else { hover });
             ink = hot;
         }
-        draw::text(dc, glyph, b, ink, &f, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+        glyph(dc, icon, b, ink, 10);
     }
 }
 

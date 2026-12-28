@@ -3,6 +3,7 @@
 #   python -I <hidrun.py> powershell -ExecutionPolicy Bypass -File scripts\shot-notepad.ps1 out.png [-Look dark] [-Command 92]
 # -Look: light and dark are the exact Windows 11 looks, anything else is a WINRUST_STYLE (normal, win98, ...).
 # -Command: ids sent as WM_COMMAND, comma separated ("91" presses the first menu's button). Never 19: it reaches other Notepads.
+#   r2 is a right click on the third tab, k40 the key 40 (arrow down) for a menu that is open.
 # What was drawn last (the end of the text, a menu's last row) is sometimes missing in a picture: take it again.
 param([Parameter(Mandatory)][string]$Png, [string]$Look = 'light', [int]$Tabs = 3, [int]$Active = 0, [string]$Lang = 'tr',
     [int]$Width = 900, [int]$Height = 560, [switch]$Maximized, [string]$Command)
@@ -62,8 +63,11 @@ try {
     [void][Shot]::ShowWindow($h, 9) # SW_RESTORE: it may have been closed maximized
     [void][Shot]::SetWindowPos($h, 0, 100, 60, $Width, $Height, 0x14) # SWP_NOZORDER | SWP_NOACTIVATE
     if ($Maximized) { [void][Shot]::ShowWindow($h, 3) }
-    foreach ($id in [int[]]($Command -split ',' -ne '')) {
+    foreach ($one in $Command -split ',' -ne '') {
         Start-Sleep -Milliseconds 300
+        $id = [int]($one -replace '\D')
+        if ($one -like 'r*') { [void][Shot]::PostMessageW([Shot]::GetDlgItem($h, 200 + $id), 0x7B, 0, 0x640118); continue } # WM_CONTEXTMENU at 280, 100
+        if ($one -like 'k*') { [void][Shot]::PostMessageW($h, 0x100, $id, 0); continue } # WM_KEYDOWN
         $button = if ($id -ge 90) { [Shot]::GetDlgItem($h, $id) } else { 0 } # 90 and up are buttons or commands without a control
         [void][Shot]::PostMessageW($h, 0x111, $id, $button)
     }

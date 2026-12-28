@@ -129,7 +129,7 @@ pub(super) fn name(d: &Doc) -> String {
 pub(super) fn titles() {
     let docs = DOCS.with_borrow(Clone::clone);
     for d in &docs {
-        let label = format!("{}{}", if modified(d.edit as HWND) { "● " } else { "" }, name(d));
+        let label = super::win11::spoken(d);
         if text(d.tab as HWND) != label {
             set_text(d.tab as HWND, &label);
         }
@@ -137,7 +137,9 @@ pub(super) fn titles() {
     let d = doc();
     let file = d.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy());
     let title = window_title_for(lang!(), file.as_deref(), modified(d.edit as HWND));
-    set_text(main_h(), &title);
+    if text(main_h()) != title {
+        set_text(main_h(), &title);
+    }
     super::win11::follow();
     status_redraw();
 }

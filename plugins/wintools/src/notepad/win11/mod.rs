@@ -2,18 +2,22 @@
 //! asked before Notepad's own procedure. `git grep win11` finds the lines outside this folder that lead here.
 mod frame;
 mod look;
+mod names;
 mod options;
 mod status;
 mod strip;
+mod tab_menu;
 mod tab_proc;
 
 pub use options::own_style;
+pub(super) use names::spoken;
 pub(super) use strip::follow;
 pub(super) use tab_proc::close_pressed;
 
 use super::{format, state::*};
 use crate::{anim, draw, gui::*, player::gdip, theme};
-use look::{font, icons, look};
+use look::{font, glyph, look};
+use strip::{NEXT, PREVIOUS};
 use windows_sys::Win32::{Graphics::Gdi::*, UI::Shell::{DefSubclassProc, SetWindowSubclass}};
 use winrust_common::{style, t};
 
@@ -26,7 +30,20 @@ pub(super) fn attach(h: HWND) {
     options::load();
     theme::PAGE.set(Some(look::page));
     style::menus();
-    ctl(h, "BUTTON", t!("Параметры", "Settings", ar: "الإعدادات", ja: "設定", pt: "Configurações", zh: "设置", cs: "Nastavení", ko: "설정", tw: "設定", uk: "Параметри", es: "Configuración", fr: "Paramètres", de: "Einstellungen", tr: "Ayarlar", pl: "Ustawienia"), BS_PUSHBUTTON as u32, 0, GEAR);
+    names::make_tip(h);
+    let buttons = [
+        (GEAR, t!("Параметры", "Settings", ar: "الإعدادات", ja: "設定", pt: "Configurações", zh: "设置", cs: "Nastavení", ko: "설정", tw: "設定", uk: "Параметри", es: "Configuración", fr: "Paramètres", de: "Einstellungen", tr: "Ayarlar", pl: "Ustawienia")),
+        (PREVIOUS, t!("Предыдущие вкладки", "Previous tabs", ar: "علامات التبويب السابقة", ja: "前のタブ", pt: "Guias anteriores", zh: "前面的标签页", cs: "Předchozí karty", ko: "이전 탭", tw: "前面的索引標籤", uk: "Попередні вкладки", es: "Pestañas anteriores", fr: "Onglets précédents", de: "Vorherige Tabs", tr: "Önceki sekmeler", pl: "Poprzednie karty")),
+        (NEXT, t!("Следующие вкладки", "Next tabs", ar: "علامات التبويب التالية", ja: "次のタブ", pt: "Próximas guias", zh: "后面的标签页", cs: "Další karty", ko: "다음 탭", tw: "後面的索引標籤", uk: "Наступні вкладки", es: "Pestañas siguientes", fr: "Onglets suivants", de: "Nächste Tabs", tr: "Sonraki sekmeler", pl: "Następne karty")),
+    ];
+    for (id, name) in buttons {
+        names::tip(ctl(h, "BUTTON", name, BS_PUSHBUTTON as u32, 0, id), true);
+    }
+    let plus = unsafe { GetDlgItem(h, PLUS as i32) };
+    names::tip(plus, true);
+    if let Some((name, _)) = names::label(1) {
+        set_text(plus, &name); // a screen reader would say "plus"
+    }
     unsafe {
         SetWindowSubclass(h, Some(proc), 60, 0);
         // the title bar goes now: Windows asks for the client area again
@@ -36,6 +53,7 @@ pub(super) fn attach(h: HWND) {
 
 pub(super) fn tab_made(tab: HWND, edit: HWND) {
     unsafe { SetWindowSubclass(tab, Some(tab_proc::tab_proc), 61, 0) };
+    names::tip(tab, true);
     theme::child(edit);
 }
 
@@ -46,6 +64,14 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usi
     match msg {
         WM_ERASEBKGND => return 1, // WM_PAINT covers it all
         WM_LBUTTONDOWN if status::on_place(h, draw::point(lp)) => return send(h, WM_COMMAND, 26, 0),
+        WM_COMMAND if lp != 0 && matches!(wp, PREVIOUS | NEXT) => {
+            strip::turn(wp == PREVIOUS);
+            return 0;
+        }
+        WM_NOTIFY if unsafe { (*(lp as *const NMHDR)).code } == TTN_GETDISPINFOW => {
+            names::tell(lp);
+            return 0;
+        }
         WM_NOTIFY if unsafe { (*(lp as *const NMHDR)).code } == NM_CUSTOMDRAW => {
             let c = unsafe { &*(lp as *const NMCUSTOMDRAW) };
             if c.dwDrawStage == CDDS_PREPAINT && paint_button(c) {
@@ -57,6 +83,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usi
     let done = unsafe { DefSubclassProc(h, msg, wp, lp) };
     if msg == style::msg() {
         style::menus();
+        names::restyle();
     } else if matches!(msg, WM_SYSCOLORCHANGE | WM_THEMECHANGED) {
         // a contrast theme came or went
         for d in DOCS.with_borrow(Clone::clone) {
@@ -79,7 +106,7 @@ pub(super) fn layout() {
         return; // minimized: the text would wrap at nothing and lose its place
     }
     let docs = DOCS.with_borrow(Clone::clone);
-    strip::place_tabs(&docs, cx);
+    strip::place_tabs(&docs, Some(CUR.get()), cx);
     let y = px(STRIP) + px(4);
     let mut x = px(4);
     let f = font(14, 400);
@@ -128,17 +155,20 @@ fn menu_row(dc: HDC, r: RECT) {
     draw::fill(dc, &RECT { top: line + 1, ..r }, k.page);
 }
 
-/// Paints the tabs, the "+", the three menus' buttons and the gear; false for any other control.
+/// Paints the tabs, the "+" and the arrows beside them, the three menus' buttons and the gear; false for any other control.
 fn paint_button(c: &NMCUSTOMDRAW) -> bool {
     let (h, id) = (c.hdr.hwndFrom, c.hdr.idFrom);
-    let glyph = match id {
+    let icon = match id {
         PLUS => Some(("\u{E710}", 12)),
+        PREVIOUS => Some(("\u{EDD9}", 8)),
+        NEXT => Some(("\u{EDDA}", 8)),
         GEAR => Some(("\u{E713}", 16)),
         _ if (MENUS..MENUS + 3).contains(&id) => None,
         _ => return strip::paint_tab(c),
     };
     let k = look();
-    let (back, (hover, pressed)) = if id == PLUS { (k.strip, k.strip_button) } else { (k.layer, k.layer_button) };
+    let arrow = matches!(id, PREVIOUS | NEXT);
+    let (back, (hover, pressed)) = if id == PLUS || arrow { (k.strip, k.strip_button) } else { (k.layer, k.layer_button) };
     let (over, down) = (c.uItemState & CDIS_HOT != 0, c.uItemState & CDIS_SELECTED != 0);
     let level = anim::hover(h, over);
     let face = if down { pressed } else { anim::mix(back, hover, level) };
@@ -151,11 +181,11 @@ fn paint_button(c: &NMCUSTOMDRAW) -> bool {
         } else {
             gdip::round_fill(dc, r, face, px(8));
         }
-        let ink = k.hot_text.filter(|_| over || down).unwrap_or(k.text);
-        let middle = DT_CENTER | DT_SINGLELINE | DT_VCENTER;
-        match glyph {
-            Some((g, dip)) => draw::text(dc, g, r, ink, &icons(dip), middle),
-            None => draw::text(dc, &text(h), r, ink, &font(14, 400), middle),
+        let ink = k.hot_text.filter(|_| over || down).unwrap_or(if arrow { k.strip_dim } else { k.text });
+        let ink = if c.uItemState & CDIS_DISABLED != 0 { anim::mix(back, ink, 0.55) } else { ink };
+        match icon {
+            Some((g, dip)) => glyph(dc, g, r, ink, dip),
+            None => draw::text(dc, &text(h), r, ink, &font(14, 400), DT_CENTER | DT_SINGLELINE | DT_VCENTER),
         }
     });
     true

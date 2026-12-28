@@ -1,5 +1,5 @@
 //! The colours and fonts of the Windows 11 Notepad. WinUI's half-transparent colours are laid over what is behind them here.
-use crate::{anim::mix, draw::Font, gui::{px, w}, theme};
+use crate::{anim::mix, draw::{self, Font}, gui::*, theme};
 use windows_sys::Win32::Graphics::Gdi::*;
 use winrust_common::style::{self, Style, pal, rgb};
 
@@ -84,8 +84,10 @@ pub fn font(dip: i32, weight: i32) -> Font {
     face(style::ui_face(), dip, weight)
 }
 
-pub fn icons(dip: i32) -> Font {
-    face(style::icon_face(), dip, 400)
+/// An icon in the middle of `r`, its edges smoothed in grey: ClearType's coloured ones tint a thin cross.
+pub fn glyph(dc: HDC, g: &str, r: RECT, ink: u32, dip: i32) {
+    let _grey = winrust_common::dwrite::premultiplied_scope(true);
+    draw::text(dc, g, r, ink, &face(style::icon_face(), dip, 400), DT_CENTER | DT_SINGLELINE | DT_VCENTER);
 }
 
 fn face(name: &str, dip: i32, weight: i32) -> Font {
