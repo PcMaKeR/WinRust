@@ -1,12 +1,12 @@
 use super::codec::Enc;
 use super::format;
 pub(super) use super::place::{invalidate_place, place_of, read};
-use crate::{draw::{self, Font}, gui::*, richedit::*, theme};
+use crate::{gui::*, richedit::*, theme};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use windows_sys::Win32::Graphics::Gdi::*;
-use winrust_common::{Lang, lang, style::pal, tf};
+use winrust_common::{Lang, lang, tf};
 
 #[derive(Clone)]
 pub(super) struct Doc {
@@ -138,6 +138,7 @@ pub(super) fn titles() {
     let file = d.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy());
     let title = window_title_for(lang!(), file.as_deref(), modified(d.edit as HWND));
     set_text(main_h(), &title);
+    super::win11::follow();
     status_redraw();
 }
 
@@ -186,29 +187,13 @@ pub(super) fn drop_editor_font() {
     }
 }
 
-// tabs on top, then the menu row, the text, the status line
-pub(super) const STRIP: i32 = 42;
-pub(super) const ROW: i32 = 34;
-pub(super) const STATUS: i32 = 28;
+// tabs on top, then the menu row, the text, the status line (win11)
+pub(super) const STRIP: i32 = 40;
+pub(super) const ROW: i32 = 40;
+pub(super) const STATUS: i32 = 32;
 pub(super) const MENUS: usize = 91; // 91..=93
 
-pub(super) fn layout() {
-    let h = main_h();
-    let (cx, cy) = client(h);
-    let docs = DOCS.with_borrow(Clone::clone);
-    let (strip, row, status) = (px(STRIP), px(ROW), px(STATUS));
-    let plus = px(36);
-    let width = ((cx - plus - px(16)) / docs.len().max(1) as i32).min(px(220));
-    for (i, d) in docs.iter().enumerate() {
-        place(d.tab as HWND, px(8) + i as i32 * width, px(8), width - px(2), strip - px(8));
-        place(d.edit as HWND, 0, strip + row + 1, cx, cy - strip - row - 1 - status);
-    }
-    place(unsafe { GetDlgItem(h, 90) }, px(10) + docs.len() as i32 * width, px(10), plus - px(4), strip - px(14));
-    for i in 0..3 {
-        place(unsafe { GetDlgItem(h, (MENUS + i) as i32) }, px(6) + i as i32 * px(72), strip + px(3), px(68), row - px(6));
-    }
-    unsafe { InvalidateRect(h, std::ptr::null(), 0) };
-}
+pub(super) use super::win11::{layout, paint};
 
 pub(super) fn drop_menu(i: usize) {
     let h = main_h();
@@ -245,39 +230,6 @@ pub(super) fn status_redraw() {
     let h = main_h();
     let (cx, cy) = client(h);
     unsafe { InvalidateRect(h, &RECT { left: 0, top: cy - px(STATUS), right: cx, bottom: cy }, 0) };
-}
-
-pub(super) fn paint(h: HWND) {
-    let parts = status_parts();
-    draw::paint(h, |dc, r| {
-        let p = pal();
-        draw::fill(dc, &r, p.bg);
-        draw::fill(dc, &RECT { bottom: px(STRIP), ..r }, theme::strip());
-        let y = px(STRIP) + px(ROW);
-        draw::fill(dc, &RECT { top: y, bottom: y + 1, ..r }, p.line);
-        let s = RECT { top: r.bottom - px(STATUS), ..r };
-        draw::fill(dc, &RECT { bottom: s.top + 1, ..s }, p.line);
-        let Some([pos, count, zoom, eol, enc]) = parts else { return };
-        let f = Font::new("Segoe UI", 9, 400);
-        let one = DT_SINGLELINE | DT_VCENTER;
-        let mut x = px(16);
-        for part in [pos, count] {
-            let w = draw::width(dc, &part, &f);
-            draw::text(dc, &part, RECT { left: x, right: x + w + px(2), ..s }, p.dim, &f, DT_LEFT | one);
-            x += w + px(32);
-        }
-        let mut x = s.right - px(16);
-        for (i, part) in [enc, eol, zoom].iter().enumerate() {
-            let w = draw::width(dc, part, &f);
-            draw::text(dc, part, RECT { left: x - w - px(2), right: x, ..s }, p.dim, &f, DT_RIGHT | one);
-            x -= w + px(16);
-            if i < 2 { format::SPOT.set(x) }
-            if i < 2 {
-                draw::fill(dc, &RECT { left: x, right: x + 1, top: s.top + px(8), bottom: s.bottom - px(7) }, p.line);
-                x -= px(16);
-            }
-        }
-    });
 }
 
 #[cfg(test)]

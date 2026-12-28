@@ -15,10 +15,12 @@ mod session;
 mod session_store;
 mod state;
 mod tabs;
+mod win11;
 mod wrap;
 
 pub use codec::{decode, write_atomic};
 pub use state::app_title_for;
+pub use win11::own_style;
 
 use actions::proc;
 use session::{enabled as session_enabled, restore_session};

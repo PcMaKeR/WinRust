@@ -37,6 +37,7 @@ pub(super) fn new_tab() {
     pub(super) static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(200);
     let tab = ctl(h, "BUTTON", "", BS_PUSHBUTTON as u32, 0, NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     set_kind(tab, KIND_TAB);
+    super::win11::tab_made(tab, e);
     DOCS.with_borrow_mut(|d| d.push(Doc { edit: e as isize, tab: tab as isize, path: None, enc: Enc::Utf8, lf: false, disk: None, text_id: 0, base_id: 0 }));
     layout();
     switch(DOCS.with_borrow(Vec::len) - 1);

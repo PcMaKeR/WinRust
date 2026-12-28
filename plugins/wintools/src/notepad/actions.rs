@@ -192,6 +192,7 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
                 set_kind(ctl(h, "BUTTON", name, BS_PUSHBUTTON as u32, 0, MENUS + i), KIND_FLAT);
             }
             unsafe { DragAcceptFiles(h, 1) };
+            super::win11::attach(h);
         }
         WM_SIZE => layout(),
         WM_PAINT => paint(h),
@@ -223,16 +224,9 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
                 drop_menu(id - MENUS);
             } else if code == BN_CLICKED {
                 if let Some(i) = tab_index(lp) {
-                    // the cross at the tab's right end closes it
-                    let mut at = POINT { x: 0, y: 0 };
-                    unsafe {
-                        GetCursorPos(&mut at);
-                        ScreenToClient(lp as HWND, &mut at);
-                    }
-                    let width = client(lp as HWND).0;
-                    let cross = crate::theme::tab_cross(width, i == CUR.get()); // before it becomes the current one
+                    let close = super::win11::close_pressed(lp as HWND); // asked before the tab becomes the current one
                     switch(i);
-                    if cross && at.x > width - px(30) {
+                    if close {
                         close_tab(i);
                     }
                 }

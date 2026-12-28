@@ -3,6 +3,7 @@
 #   python -I <hidrun.py> powershell -ExecutionPolicy Bypass -File scripts\shot-notepad.ps1 out.png [-Look dark] [-Command 92]
 # -Look: light and dark are the exact Windows 11 looks, anything else is a WINRUST_STYLE (normal, win98, ...).
 # -Command: ids sent as WM_COMMAND, comma separated ("91" presses the first menu's button). Never 19: it reaches other Notepads.
+# What was drawn last (the end of the text, a menu's last row) is sometimes missing in a picture: take it again.
 param([Parameter(Mandatory)][string]$Png, [string]$Look = 'light', [int]$Tabs = 3, [int]$Active = 0, [string]$Lang = 'tr',
     [int]$Width = 900, [int]$Height = 560, [switch]$Maximized, [string]$Command)
 $ErrorActionPreference = 'Stop'
