@@ -4,6 +4,7 @@ use super::{options, page_setup, recent, tab_proc::index};
 use crate::gui::*;
 use winrust_common::style;
 
+pub const WRAP_AROUND: usize = 30620;
 pub const NEW_WINDOW: usize = 30621;
 pub const SAVE_ALL: usize = 30622;
 pub const PAGE: usize = 30623;
@@ -37,6 +38,7 @@ pub fn command(id: usize) {
             layout();
         }
         CLEAR => recent::clear(),
+        WRAP_AROUND => options::flip_wraps(),
         IN_TABS | IN_WINDOWS => options::set("files", if id == IN_TABS { "tab" } else { "window" }),
         KEEP_RECENT => {
             let on = !options::recent();

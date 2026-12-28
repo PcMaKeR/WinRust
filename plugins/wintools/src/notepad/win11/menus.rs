@@ -13,7 +13,8 @@ const FILES: usize = 30613;
 const FILE: &[usize] = &[1, NEW_WINDOW, 2, RECENT, 3, 4, SAVE_ALL, 31, 0, PAGE, 9, 0, 10, CLOSE_WINDOW, 5];
 const EDIT: &[usize] = &[11, 12, 0, 21, 22, 23, 24, 0, 6, 7, 25, 13, 26, 0, 8, 27, 0, 14];
 const VIEW: &[usize] = &[ZOOM, STATUS_BAR, 28];
-const SETTINGS: &[usize] = &[THEME, FILES, 0, 19, KEEP_RECENT, 30];
+const SETTINGS: &[usize] = &[THEME, FILES, 0, 19, KEEP_RECENT];
+pub const FIND_OPTIONS: &[usize] = &[30, WRAP_AROUND];
 const BELOW: [(usize, &[usize]); 4] = [(RECENT, &[29]), (ZOOM, &[15, 16, 17]), (THEME, &[LOOK, LOOK + 1, LOOK + 2, LOOK + 3]), (FILES, &[IN_TABS, IN_WINDOWS])];
 
 /// The menu of one of the row's buttons.
@@ -28,7 +29,7 @@ pub fn of(button: usize) -> Vec<Row> {
 /// The commands of upstream's menu `i` that stand in no table here: a new one goes to the end of its menu.
 fn unplaced(i: usize) -> Vec<usize> {
     let sub = unsafe { GetSubMenu(BAR.get() as HMENU, i as i32) };
-    let placed = |id| [FILE, EDIT, VIEW, SETTINGS].into_iter().chain(BELOW.map(|b| b.1)).any(|ids| ids.contains(&id));
+    let placed = |id| [FILE, EDIT, VIEW, SETTINGS, FIND_OPTIONS].into_iter().chain(BELOW.map(|b| b.1)).any(|ids| ids.contains(&id));
     (0..unsafe { GetMenuItemCount(sub) }).map(|n| unsafe { GetMenuItemID(sub, n) } as usize).filter(|&id| !placed(id)).collect()
 }
 
@@ -67,6 +68,7 @@ fn check(id: usize) -> Option<bool> {
         19 => session::enabled(),
         28 => wrap::on(),
         30 => CASE.get(),
+        WRAP_AROUND => options::wraps(),
         STATUS_BAR => options::status(),
         KEEP_RECENT => options::recent(),
         IN_TABS | IN_WINDOWS => (id == IN_TABS) == options::in_tabs(),
@@ -97,6 +99,7 @@ pub fn words(id: usize) -> (String, String) {
         IN_TABS => t!("В новой вкладке", "Open in a new tab", ar: "فتح في علامة تبويب جديدة", ja: "新しいタブで開く", pt: "Abrir em uma nova guia", zh: "在新标签页中打开", cs: "Otevřít na nové kartě", ko: "새 탭에서 열기", tw: "在新索引標籤中開啟", uk: "У новій вкладці", es: "Abrir en una pestaña nueva", fr: "Ouvrir dans un nouvel onglet", de: "In neuem Tab öffnen", tr: "Yeni sekmede aç", pl: "Otwórz w nowej karcie"),
         IN_WINDOWS => t!("В новом окне", "Open in a new window", ar: "فتح في نافذة جديدة", ja: "新しいウィンドウで開く", pt: "Abrir em uma nova janela", zh: "在新窗口中打开", cs: "Otevřít v novém okně", ko: "새 창에서 열기", tw: "在新視窗中開啟", uk: "У новому вікні", es: "Abrir en una ventana nueva", fr: "Ouvrir dans une nouvelle fenêtre", de: "In neuem Fenster öffnen", tr: "Yeni pencerede aç", pl: "Otwórz w nowym oknie"),
         KEEP_RECENT => t!("Последние файлы", "Recent files", ar: "الملفات الحديثة", ja: "最近使ったファイル", pt: "Arquivos recentes", zh: "最近使用的文件", cs: "Poslední soubory", ko: "최근 파일", tw: "最近的檔案", uk: "Останні файли", es: "Archivos recientes", fr: "Fichiers récents", de: "Zuletzt verwendete Dateien", tr: "Son Kullanılan Dosyalar", pl: "Ostatnie pliki"),
+        WRAP_AROUND => t!("Искать по кругу", "Wrap around", ar: "التفاف", ja: "折り返しあり", pt: "Pesquisa circular", zh: "循环查找", cs: "Pokračovat od začátku", ko: "처음부터 계속", tw: "循環尋找", uk: "Шукати по колу", es: "Búsqueda circular", fr: "Rechercher en boucle", de: "Von vorn weitersuchen", tr: "Başa dön", pl: "Szukaj od początku"),
         _ => return reworded(lang!(), id, names::label(id).unwrap_or_default()),
     };
     let key = match (id, lang!()) {
@@ -143,7 +146,7 @@ mod tests {
         with_tabs(1, |_| {
             let new: Vec<usize> = (0..3).flat_map(unplaced).collect();
             assert!(new.is_empty(), "upstream has commands that need a place in the tables: {new:?}");
-            let mut all: Vec<usize> = BUTTONS.iter().flat_map(|&b| ids(&of(b))).collect();
+            let mut all: Vec<usize> = BUTTONS.iter().map(|&b| of(b)).chain([rows(FIND_OPTIONS)]).flat_map(|rows| ids(&rows)).collect();
             let n = all.len();
             all.sort();
             all.dedup();

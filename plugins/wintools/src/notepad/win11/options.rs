@@ -1,12 +1,13 @@
 //! What Notepad keeps for itself: %LOCALAPPDATA%\WinRust\notepad-settings.txt, one `name=value` a line.
 //! `theme=light|dark|system|winrust`, `status=1|0`, `recent=1|0` (the list of recent files), `files=tab|window` (where a file from a
-//! file manager opens). Anything else in a value means the default.
+//! file manager opens), `wrap_around=1|0` (a search goes on from the other end). Anything else in a value means the default.
 use super::super::codec::write_atomic;
 use std::{cell::Cell, io::ErrorKind, path::PathBuf};
 use winrust_common::style::{self, OwnStyle, Style};
 
 thread_local! {
     static STATUS: Cell<bool> = const { Cell::new(true) };
+    static WRAPS: Cell<bool> = const { Cell::new(true) };
 }
 
 /// None in tests: they neither see nor change what the user picked.
@@ -53,9 +54,11 @@ pub fn set(name: &str, value: &str) {
     let _ = write_atomic(&p, changed(&old, name, value).as_bytes()); // not kept, it still holds for this window
 }
 
-/// What is asked at every paint is kept; the rest is read when it is needed.
+/// What is asked at every paint or search is kept; the rest is read when it is needed.
 pub fn load() {
-    STATUS.set(flag(&read(), "status", true));
+    let text = read();
+    STATUS.set(flag(&text, "status", true));
+    WRAPS.set(flag(&text, "wrap_around", true));
 }
 
 pub fn status() -> bool {
@@ -65,6 +68,15 @@ pub fn status() -> bool {
 pub fn flip_status() {
     STATUS.set(!status());
     set("status", if status() { "1" } else { "0" });
+}
+
+pub fn wraps() -> bool {
+    WRAPS.get()
+}
+
+pub fn flip_wraps() {
+    WRAPS.set(!wraps());
+    set("wrap_around", if wraps() { "1" } else { "0" });
 }
 
 pub fn recent() -> bool {

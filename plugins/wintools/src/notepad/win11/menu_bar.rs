@@ -20,7 +20,7 @@ fn button(id: usize) -> HWND {
 }
 
 /// Takes a message that is waiting already out of the queue.
-fn skip(h: HWND, msg: u32) {
+pub fn skip(h: HWND, msg: u32) {
     unsafe { PeekMessageW(&mut std::mem::zeroed(), h, msg, msg, PM_REMOVE) };
 }
 
@@ -163,7 +163,7 @@ pub unsafe extern "system" fn button_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
     0
 }
 
-/// Subclass 64 of a text: rich edit keeps Alt with a letter for itself. Letters of no menu stay with it (Alt+X).
+/// Subclass 64 of a text, called for a find field too: rich edit keeps Alt with a letter for itself. Letters of no menu stay with it (Alt+X).
 pub unsafe extern "system" fn text_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
     if msg == WM_SYSCHAR && menu_for(wp as u32).is_some() {
         unsafe { PostMessageW(main_h(), WM_SYSCOMMAND, SC_KEYMENU as usize, wp as isize) };

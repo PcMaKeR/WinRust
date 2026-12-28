@@ -1,6 +1,11 @@
 //! Notepad in the look of the Windows 11 Notepad: where everything stands, who paints it, and a subclass of the main window that is
 //! asked before Notepad's own procedure. `git grep win11` finds the lines outside this folder that lead here.
+mod button;
 mod commands;
+mod find_card;
+#[cfg(test)]
+mod find_tests;
+mod find_view;
 mod frame;
 mod look;
 mod menu_bar;
@@ -11,6 +16,7 @@ mod names;
 mod options;
 mod page_setup;
 mod recent;
+mod replace;
 mod status;
 mod strip;
 mod tab_menu;
@@ -18,15 +24,18 @@ mod tab_proc;
 
 pub use options::own_style;
 pub(super) use commands::{command, keys};
+pub(super) use find_card::{focus_text, open as find_card};
 pub(super) use names::spoken;
+pub(super) use options::wraps;
 pub(super) use page_setup::{PRINTER, area};
 pub(super) use recent::opened;
+pub(super) use replace::found;
 pub(super) use strip::follow;
 pub(super) use tab_proc::close_pressed;
 
 use super::{format, state::*};
-use crate::{anim, draw, gui::*, player::gdip, theme};
-use look::{font, glyph, look};
+use crate::{draw, gui::*, player::gdip, theme};
+use look::{font, look};
 use strip::{NEXT, PREVIOUS};
 use windows_sys::Win32::{Graphics::Gdi::*, System::Threading::GetCurrentThreadId, UI::Shell::{DefSubclassProc, SetWindowSubclass}};
 use winrust_common::{Lang, lang, style, t};
@@ -94,11 +103,22 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usi
         WM_LBUTTONDOWN if status::on_place(h, draw::point(lp)) => return send(h, WM_COMMAND, 26, 0),
         // under a modal box nothing may switch tabs or start a command
         WM_COMMAND | WM_SYSCOMMAND if unsafe { IsWindowEnabled(h) } == 0 => {}
+        WM_COMMAND if lp == 0 && matches!(wp, 8 | 12 | 27) && find_card::keeps(wp) => return 0,
         WM_COMMAND if lp != 0 && matches!(wp, PREVIOUS | NEXT) => {
             strip::turn(wp == PREVIOUS);
             return 0;
         }
         WM_SYSCOMMAND if wp & 0xFFF0 == SC_KEYMENU as usize && menu_bar::key(lp) => return 0,
+        WM_ACTIVATE if wp & 0xFFFF == 0 => find_card::leave(),
+        WM_SETFOCUS if find_card::come_back() => return 0,
+        WM_TIMER if wp == status::OVER => {
+            status::hush();
+            return 0;
+        }
+        WM_CTLCOLORSTATIC => {
+            let k = look();
+            return colours(wp as HDC, k.text, k.layer);
+        }
         WM_MENUSELECT => menu_bar::selected(wp, lp),
         WM_MENUCHAR if (wp >> 16) as u32 & MF_SYSMENU == 0 => return menu_popup::by_letter(lp as HMENU, char::from_u32(wp as u32 & 0xFFFF).unwrap_or('\0')),
         WM_MEASUREITEM if unsafe { (*(lp as *const MEASUREITEMSTRUCT)).CtlType } == ODT_MENU => {
@@ -115,7 +135,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usi
         }
         WM_NOTIFY if unsafe { (*(lp as *const NMHDR)).code } == NM_CUSTOMDRAW => {
             let c = unsafe { &*(lp as *const NMCUSTOMDRAW) };
-            if c.dwDrawStage == CDDS_PREPAINT && paint_button(c) {
+            if c.dwDrawStage == CDDS_PREPAINT && button::paint(c) {
                 return CDRF_SKIPDEFAULT as LRESULT;
             }
         }
@@ -125,6 +145,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usi
     if msg == style::msg() {
         style::menus();
         names::restyle();
+        find_view::restyle();
+        layout(); // words may be wider in the font of this style
     } else if matches!(msg, WM_SYSCOLORCHANGE | WM_THEMECHANGED) {
         // a contrast theme came or went
         for d in DOCS.with_borrow(Clone::clone) {
@@ -135,9 +157,29 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usi
     done
 }
 
-/// Where the text begins: under the menu row, its line and 6 of the page.
+/// Whether a control of ours is there and switched on, be the window itself in sight or not.
+fn shown(h: HWND) -> bool {
+    unsafe { GetWindowLongW(h, GWL_STYLE) as u32 & WS_VISIBLE != 0 }
+}
+
+/// The answer to a WM_CTLCOLOR*: the ink and what is behind it.
+fn colours(dc: HDC, ink: u32, back: u32) -> LRESULT {
+    unsafe {
+        SetTextColor(dc, ink);
+        SetBkColor(dc, back);
+        SetDCBrushColor(dc, back);
+        GetStockObject(DC_BRUSH) as LRESULT
+    }
+}
+
+/// Under the menu row and its line.
+fn page_top() -> i32 {
+    px(STRIP) + px(ROW) + 1
+}
+
+/// Where the text begins: some of the page is above it, with the find card if that is open.
 fn text_top() -> i32 {
-    px(STRIP) + px(ROW) + 1 + px(6)
+    page_top() + find_view::room()
 }
 
 pub(super) fn layout() {
@@ -160,9 +202,11 @@ pub(super) fn layout() {
     }
     unsafe { ReleaseDC(h, dc) };
     place(unsafe { GetDlgItem(h, GEAR as i32) }, cx - px(38), y, px(30), px(32));
+    find_view::place_card(cx);
     for d in &docs {
         place(d.edit as HWND, 0, text_top(), cx, cy - text_top() - status::height());
     }
+    status::place_message();
     if status::height() == 0 {
         format::SPOT.set(i32::MAX);
     }
@@ -190,44 +234,8 @@ pub(super) fn paint(h: HWND) {
 
 fn menu_row(dc: HDC, r: RECT) {
     let k = look();
-    let line = r.top + px(ROW);
+    let line = page_top() - 1;
     draw::fill(dc, &RECT { bottom: line, ..r }, k.layer);
     draw::fill(dc, &RECT { top: line, bottom: line + 1, ..r }, k.hairline);
     draw::fill(dc, &RECT { top: line + 1, ..r }, k.page);
-}
-
-/// Paints the tabs, the "+" and the arrows beside them, the three menus' buttons and the gear; false for any other control.
-fn paint_button(c: &NMCUSTOMDRAW) -> bool {
-    let (h, id) = (c.hdr.hwndFrom, c.hdr.idFrom);
-    let icon = match id {
-        PLUS => Some(("\u{E710}", 12)),
-        PREVIOUS => Some(("\u{EDD9}", 8)),
-        NEXT => Some(("\u{EDDA}", 8)),
-        GEAR => Some(("\u{E713}", 16)),
-        _ if (MENUS..MENUS + 3).contains(&id) => None,
-        _ => return strip::paint_tab(c),
-    };
-    let k = look();
-    let arrow = matches!(id, PREVIOUS | NEXT);
-    let (back, (hover, pressed)) = if id == PLUS || arrow { (k.strip, k.strip_button) } else { (k.layer, k.layer_button) };
-    let (over, down) = (c.uItemState & CDIS_HOT != 0, c.uItemState & CDIS_SELECTED != 0);
-    let level = anim::hover(h, over);
-    let face = if down { pressed } else { anim::mix(back, hover, level) };
-    let keyboard = CDIS_FOCUS | CDIS_SHOWKEYBOARDCUES;
-    draw::buffered(c.hdc, c.rc, |dc, r| {
-        draw::fill(dc, &r, back);
-        if c.uItemState & keyboard == keyboard {
-            gdip::round_fill(dc, r, k.text, px(8));
-            gdip::round_fill(dc, RECT { left: r.left + 2, top: r.top + 2, right: r.right - 2, bottom: r.bottom - 2 }, face, px(8) - 4);
-        } else {
-            gdip::round_fill(dc, r, face, px(8));
-        }
-        let ink = k.hot_text.filter(|_| over || down).unwrap_or(if arrow { k.strip_dim } else { k.text });
-        let ink = if c.uItemState & CDIS_DISABLED != 0 { anim::mix(back, ink, 0.55) } else { ink };
-        match icon {
-            Some((g, dip)) => glyph(dc, g, r, ink, dip),
-            None => draw::text(dc, &text(h), r, ink, &font(14, 400), DT_CENTER | DT_SINGLELINE | DT_VCENTER),
-        }
-    });
-    true
 }

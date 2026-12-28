@@ -34,6 +34,14 @@ pub struct Look {
     pub strip_dot: u32,
     pub layer_dot: u32,
     pub menu: Menu,
+    /// On the find card, which has a menu's colour: an icon's button; a button with words or a field at rest, such a button in use and
+    /// the line below it; the field that has the keyboard and the line below that.
+    pub card_button: Pair,
+    pub control: u32,
+    pub control_button: Pair,
+    pub control_edge: u32,
+    pub field: u32,
+    pub accent: u32,
 }
 
 /// A popup menu: behind its rows, behind the one picked, round it, between two groups; the keys and marks; a row that does nothing now.
@@ -56,6 +64,7 @@ const LIGHT: Look = Look {
     tab_hover: hex(0xD1D1D1), strip_button: (hex(0xD2D2D2), hex(0xD5D5D5)), tab_button: (hex(0xCACACA), hex(0xCCCCCC)), layer_button: (hex(0xEBEBEB), hex(0xEEEEEE)),
     edge: hex(0xCDCDCD), hairline: hex(0xE6E6E6), tab_line: hex(0xCDCDCD), cell_line: hex(0xE6E6E6), strip_dot: hex(0x797979), layer_dot: hex(0x878787),
     menu: Menu { back: hex(0xF9F9F9), hot: hex(0xF0F0F0), edge: hex(0xE0E0E0), line: hex(0xEAEAEA), dim: hex(0x5F5F5F), off: hex(0x9F9F9F) },
+    card_button: (hex(0xF0F0F0), hex(0xF3F3F3)), control: hex(0xFDFDFD), control_button: (hex(0xF9F9F9), hex(0xF9F9F9)), control_edge: hex(0xD1D1D1), field: hex(0xFFFFFF), accent: hex(0x0067C0),
 };
 
 const DARK: Look = Look {
@@ -63,6 +72,7 @@ const DARK: Look = Look {
     tab_hover: hex(0x181818), strip_button: (hex(0x181818), hex(0x141414)), tab_button: (hex(0x262626), hex(0x212121)), layer_button: (hex(0x2D2D2D), hex(0x292929)),
     edge: hex(0x090909), hairline: hex(0x1D1D1D), tab_line: hex(0x1E1E1E), cell_line: hex(0x323232), strip_dot: hex(0x909090), layer_dot: hex(0x9A9A9A),
     menu: Menu { back: hex(0x2C2C2C), hot: hex(0x383838), edge: hex(0x1C1C1C), line: hex(0x3D3D3D), dim: hex(0xCFCFCF), off: hex(0x797979) },
+    card_button: (hex(0x383838), hex(0x353535)), control: hex(0x383838), control_button: (hex(0x3D3D3D), hex(0x333333)), control_edge: hex(0x3D3D3D), field: hex(0x222222), accent: hex(0x60CDFF),
 };
 
 /// Asked at every paint: the style, the user's colours and Windows' contrast theme can change at any time.
@@ -73,6 +83,7 @@ pub fn look() -> Look {
             strip: back, layer: back, page: back, text, hot_text: Some(hot_text), strip_dim: text, layer_dim: text, inactive, tab_hover: hot, strip_button: (hot, hot), tab_button: (hot, hot),
             layer_button: (hot, hot), edge: text, hairline: text, tab_line: text, cell_line: text, strip_dot: text, layer_dot: text,
             menu: Menu { back, hot, edge: text, line: text, dim: text, off: inactive },
+            card_button: (hot, hot), control: back, control_button: (hot, hot), control_edge: text, field: back, accent: hot,
         };
     }
     match style::style() {
@@ -85,6 +96,7 @@ pub fn look() -> Look {
         strip, layer: p.bg, page: p.bg, text: p.text, hot_text: None, strip_dim: p.dim, layer_dim: p.dim, inactive: mix(strip, p.text, 0.5), tab_hover: mix(strip, p.bg, 0.5),
         strip_button: (p.hover, p.active), tab_button: (p.hover, p.active), layer_button: (p.hover, p.active), edge: p.line, hairline: p.line, tab_line: p.line, cell_line: p.line,
         strip_dot: p.dim, layer_dot: p.dim, menu: Menu { back: p.bg, hot: p.hover, edge: p.line, line: p.line, dim: p.dim, off: mix(p.bg, p.text, 0.35) },
+        card_button: (p.hover, p.active), control: draw::card(), control_button: (p.hover, p.active), control_edge: p.line, field: draw::card(), accent: p.accent,
     }
 }
 
@@ -131,7 +143,8 @@ mod tests {
         for k in [LIGHT, DARK] {
             let everywhere = [k.strip, k.strip_button.0, k.strip_button.1, k.tab_button.0, k.tab_button.1, k.layer, k.layer_button.0, k.layer_button.1, k.page];
             let menu = [k.menu.back, k.menu.hot];
-            for (ink, back) in [(k.text, &everywhere[..]), (k.strip_dim, &[k.strip, k.tab_hover][..]), (k.layer_dim, &[k.layer][..]), (k.text, &menu[..]), (k.menu.dim, &menu[..])] {
+            let card = [k.card_button.0, k.card_button.1, k.control, k.control_button.0, k.control_button.1, k.field];
+            for (ink, back) in [(k.text, &everywhere[..]), (k.strip_dim, &[k.strip, k.tab_hover][..]), (k.layer_dim, &[k.layer][..]), (k.text, &menu[..]), (k.menu.dim, &menu[..]), (k.text, &card[..])] {
                 assert!(back.iter().all(|&b| contrast(ink, b) >= 4.5), "{ink:06x} on {back:06x?}");
             }
         }

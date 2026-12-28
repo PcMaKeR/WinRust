@@ -1,4 +1,3 @@
-use super::codec::{place_after, replace_all};
 use super::{moves, print::print};
 use super::session::{enabled as session_enabled, on_session_sync, persist_session, schedule_save, toggle_restore_session};
 use super::state::*;
@@ -12,42 +11,7 @@ use windows_sys::Win32::{
         Shell::{DefSubclassProc, DragAcceptFiles, DragFinish, DragQueryFileW, HDROP},
     },
 };
-use winrust_common::{t, tf};
-pub(super) fn ask_find() -> bool {
-    let last = moves::selected_words(edit()).unwrap_or_else(|| FIND.with_borrow(|f| f.0.clone()));
-    let Some(s) = prompt(main_h(), t!("Найти", "Find", ar: "بحث", ja: "検索", pt: "Localizar", zh: "查找", cs: "Najít", ko: "찾기", tw: "尋找", uk: "Знайти", es: "Buscar", fr: "Rechercher", de: "Suchen", tr: "Bul", pl: "Znajdź"), &last) else { return false };
-    FIND.with_borrow_mut(|f| f.0 = s);
-    true
-}
-pub(super) fn replace() {
-    if !ask_find() {
-        return;
-    }
-    let last = FIND.with_borrow(|f| f.1.clone());
-    let Some(with) = prompt(main_h(), t!("Заменить на", "Replace with", ar: "استبدال بـ", ja: "置換後の文字列", pt: "Substituir por", zh: "替换为", cs: "Nahradit za", ko: "바꿀 내용", tw: "取代為", uk: "Замінити на", es: "Reemplazar por", fr: "Remplacer par", de: "Ersetzen durch", tr: "Yeni metin", pl: "Zamień na"), &last) else { return };
-    FIND.with_borrow_mut(|f| f.1 = with.clone());
-    let e = edit();
-    let old = text(e).replace("\r\n", "\n").replace('\r', "\n");
-    let (new, n) = replace_all(&old, &FIND.with_borrow(|f| f.0.clone()), &with, CASE.get());
-    if n == 0 {
-        return info(main_h(), t!("Не найдено", "Not found", ar: "غير موجود", ja: "見つかりませんでした", pt: "Não encontrado", zh: "未找到", cs: "Nenalezeno", ko: "찾을 수 없음", tw: "找不到", uk: "Не знайдено", es: "No encontrado", fr: "Introuvable", de: "Nicht gefunden", tr: "Bulunamadı", pl: "Nie znaleziono"));
-    }
-    if confirm(main_h(), &tf!("Заменить совпадений: {n}?", "Replace {n} matches?", ja: "{n} 件の一致を置換しますか?", pt: "Substituir {n} ocorrências?", zh: "替换 {n} 个匹配项？", cs: "Nahradit {n} výskytů?", ko: "{n}개의 일치 항목을 바꾸시겠습니까?", tw: "要取代 {n} 個符合項目嗎？", uk: "Замінити збігів: {n}?", ar: "استبدال {n} تطابقات؟", es: "¿Reemplazar las {n} coincidencias?", fr: "Remplacer {n} occurrences ?", de: "{n} Treffer ersetzen?", tr: "{n} eşleşme değiştirilsin mi?", pl: "Zamienić dopasowania: {n}?")) {
-        let (mut sel, mut view): (CHARRANGE, POINT) = unsafe { std::mem::zeroed() };
-        send(e, EM_EXGETSEL, 0, &mut sel as *mut _ as isize);
-        send(e, EM_GETSCROLLPOS, 0, &mut view as *mut _ as isize);
-        // one replacement of everything, so one Ctrl+Z takes it all back
-        send(e, EM_SETSEL, 0, -1);
-        send(e, EM_REPLACESEL, 1, w(&new).as_ptr() as isize);
-        invalidate_place();
-        // it leaves the caret after the last letter of the file: back to the place the user was at
-        let at = place_after(&old, sel.cpMin as usize, &FIND.with_borrow(|f| f.0.clone()), &with, CASE.get());
-        send(e, EM_SETSEL, at, at as isize);
-        send(e, EM_SETSCROLLPOS, 0, &view as *const _ as isize);
-        send(e, EM_SCROLLCARET, 0, 0);
-        titles();
-    }
-}
+use winrust_common::t;
 pub(super) fn choose_font() {
     let mut lf: LOGFONTW = FACE.with_borrow(|f| *f).unwrap_or_else(|| {
         let mut lf: LOGFONTW = unsafe { std::mem::zeroed() };
@@ -107,11 +71,7 @@ pub(super) fn command(id: usize) {
         3 => { save(false); }
         4 => { save(true); }
         5 => close_all(),
-        6 => {
-            if ask_find() {
-                moves::search(false);
-            }
-        }
+        6 => super::win11::find_card(false),
         7 => moves::search(unsafe { GetKeyState(VK_SHIFT as i32) } < 0), // Shift+F3 comes as F3
         25 => moves::search(true),
         26 => moves::go_to_line(),
@@ -123,7 +83,7 @@ pub(super) fn command(id: usize) {
         31 => super::format::choose(),
         11 => { send(edit(), EM_UNDO, 0, 0); }
         12 => { send(edit(), EM_REDO, 0, 0); }
-        13 => replace(),
+        13 => super::win11::find_card(true),
         14 => choose_font(),
         15 => zoom(10),
         16 => zoom(-10),

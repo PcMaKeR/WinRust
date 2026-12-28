@@ -79,8 +79,10 @@ pub fn tell(lp: LPARAM) {
     let control = info.hdr.idFrom as HWND;
     let told = match DOCS.with_borrow(|d| d.iter().find(|d| d.tab == control as isize).cloned()) {
         Some(d) => d.path.as_ref().map_or_else(|| title(&d), |p| p.display().to_string()),
-        None if unsafe { GetDlgCtrlID(control) } == PLUS as i32 => label(1).map_or(String::new(), |(name, key)| format!("{name} ({key})")),
-        None => text(control),
+        None => match unsafe { GetDlgCtrlID(control) } as usize {
+            id @ (PLUS | 7 | 25) => label(if id == PLUS { 1 } else { id }).map_or(String::new(), |(name, key)| format!("{name} ({key})")), // 7, 25: on the find card
+            _ => text(control),
+        },
     };
     TOLD.with_borrow_mut(|t| {
         *t = w(&told);

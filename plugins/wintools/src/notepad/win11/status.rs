@@ -1,25 +1,85 @@
-//! The status line: where the caret is, how long the text is, "Plain text", then zoom, line ends and encoding at the right.
-use super::{look::{font, look}, options};
+//! The status line: where the caret is, how long the text is, "Plain text", then zoom, line ends and encoding at the right. A message
+//! takes the place of the left cells for a while.
+use super::{look::{font, look}, options, shown};
 use super::super::{format, state::*};
 use crate::{draw, gui::*, richedit::*};
 use std::cell::Cell;
-use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::{Graphics::Gdi::*, System::SystemServices::{SS_CENTERIMAGE, SS_ENDELLIPSIS, SS_NOPREFIX}};
 use winrust_common::{Lang, lang, t, tf};
 
 /// The widest a cell gets, in DIP; a cell but the first begins with a line and 8 of room.
 const WIDEST: [i32; 6] = [80, 200, 200, 60, 160, 128];
 const LINED: i32 = 9;
+const MESSAGE: usize = 30603;
+pub const OVER: usize = 60; // the timer that ends a message
 
 thread_local!(static PLACE: Cell<i32> = const { Cell::new(0) }); // the right edge of the first cell
 
 /// Whether a click there is on the line and column, which leads to "Go to line".
 pub fn on_place(h: HWND, (x, y): (i32, i32)) -> bool {
-    x < PLACE.get() && y >= client(h).1 - height()
+    x < PLACE.get() && y >= client(h).1 - height() && !shown(message())
 }
 
-/// How high the status line is; 0 when it is switched off.
+fn message() -> HWND {
+    unsafe { GetDlgItem(main_h(), MESSAGE as i32) }
+}
+
+/// How high the status line is; 0 when it is switched off and has no message to show.
 pub fn height() -> i32 {
-    if options::status() { px(STATUS) } else { 0 }
+    if options::status() || shown(message()) { px(STATUS) } else { 0 }
+}
+
+/// Shows a message for five seconds; a screen reader says it.
+pub fn say(words: &str) {
+    let (h, before) = (main_h(), height());
+    if message().is_null() {
+        live(ctl(h, "STATIC", "", SS_CENTERIMAGE | SS_ENDELLIPSIS | SS_NOPREFIX, 0, MESSAGE));
+    }
+    set_text(message(), words);
+    unsafe { ShowWindow(message(), SW_SHOWNA) };
+    if height() == before { place_message() } else { layout() }
+    unsafe {
+        SetTimer(h, OVER, 5000, None);
+        windows::Win32::UI::Accessibility::NotifyWinEvent(EVENT_OBJECT_LIVEREGIONCHANGED, windows::Win32::Foundation::HWND(message()), OBJID_CLIENT, CHILDID_SELF as i32);
+    }
+}
+
+/// Ends it.
+pub fn hush() {
+    if !shown(message()) {
+        return;
+    }
+    unsafe {
+        KillTimer(main_h(), OVER);
+        ShowWindow(message(), SW_HIDE);
+    }
+    if !options::status() {
+        layout();
+    }
+}
+
+/// A screen reader is to say what changes in `h`, wherever the keyboard is. Where this fails it stays silent, nothing more.
+fn live(h: HWND) {
+    use windows::Win32::{Foundation::HWND, System::Com::*, UI::Accessibility::*};
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let notes: Result<IAccPropServices, _> = CoCreateInstance(&CAccPropServices, None, CLSCTX_INPROC_SERVER);
+        let _ = notes.and_then(|n| n.SetHwndProp(HWND(h), OBJID_CLIENT as u32, CHILDID_SELF, LiveSetting_Property_GUID, &2.into()));
+    }
+}
+
+/// A message covers the cells left of the zoom.
+pub fn place_message() {
+    if !shown(message()) {
+        return;
+    }
+    let h = main_h();
+    let (cx, cy) = client(h);
+    let dc = unsafe { GetDC(h) };
+    let right = now(dc, cx).and_then(|(_, cells)| cells[3..].iter().flatten().map(|c| c.0).next());
+    unsafe { ReleaseDC(h, dc) };
+    let left = px(16);
+    place(message(), left, cy - px(STATUS) + 1, right.unwrap_or(cx) - px(8) - left, px(STATUS) - 1);
 }
 
 /// Microsoft's Turkish where upstream says it otherwise.
@@ -73,14 +133,20 @@ fn cells(cx: i32, text: [i32; 6]) -> [Option<(i32, i32)>; 6] {
     all
 }
 
+/// The texts and cells of a line `cx` wide.
+fn now(dc: HDC, cx: i32) -> Option<([String; 6], [Option<(i32, i32)>; 6])> {
+    let (texts, f) = (texts()?, font(12, 400));
+    let cells = cells(cx, std::array::from_fn(|i| draw::width(dc, &texts[i], &f)));
+    Some((texts, cells))
+}
+
 /// The band at the window's bottom; `r` is all of it.
 pub fn paint(dc: HDC, r: RECT) {
     let k = look();
     draw::fill(dc, &r, k.layer);
     draw::fill(dc, &RECT { bottom: r.top + 1, ..r }, k.hairline);
-    let Some(texts) = texts() else { return };
+    let Some((texts, cells)) = now(dc, r.right) else { return };
     let f = font(12, 400);
-    let cells = cells(r.right, std::array::from_fn(|i| draw::width(dc, &texts[i], &f)));
     for (i, (text, cell)) in texts.iter().zip(cells).enumerate() {
         let Some((mut x, w)) = cell else { continue };
         let right = x + w;

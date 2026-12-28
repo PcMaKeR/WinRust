@@ -3,7 +3,8 @@
 #   python -I <hidrun.py> powershell -ExecutionPolicy Bypass -File scripts\shot-notepad.ps1 out.png [-Look dark] [-Command 92]
 # -Look: light and dark are the exact Windows 11 looks, anything else is a WINRUST_STYLE (normal, win98, ...).
 # -Command: ids, comma separated: a button is clicked ("91": the first menu's), anything else sent as WM_COMMAND. Never 19: it reaches other Notepads.
-#   r2 is a right click on the third tab, r one on the text, k40 the key 40 (arrow down) for a menu that is open.
+#   r2 is a right click on the third tab, r one on the text, k40 the key 40 (arrow down) for a menu that is open, c105 a click on a
+#   button of the find card, tword types where the keyboard is.
 # What was drawn last (the end of the text, a menu's last row) is sometimes missing in a picture: take it again.
 param([Parameter(Mandatory)][string]$Png, [string]$Look = 'light', [int]$Tabs = 3, [int]$Active = 0, [string]$Lang = 'tr',
     [int]$Width = 900, [int]$Height = 560, [switch]$Maximized, [string]$Command)
@@ -27,6 +28,9 @@ Add-Type 'using System; using System.Collections.Generic; using System.Runtime.I
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint flags);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [StructLayout(LayoutKind.Sequential)] struct GUI { public int Size, Flags; public IntPtr Active, Focus, Capture, Menu, Move, Caret; public RECT At; }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUI g);
+    public static IntPtr Focus(IntPtr h) { int p; var g = new GUI { Size = Marshal.SizeOf(typeof(GUI)) }; GetGUIThreadInfo(GetWindowThreadProcessId(h, out p), ref g); return g.Focus; }
     public static string Class(IntPtr h) { var s = new System.Text.StringBuilder(99); GetClassNameW(h, s, 99); return s.ToString(); }
     public static List<IntPtr> Of(int pid) { // the visible windows of a process, the lowest first
         var all = new List<IntPtr>();
@@ -68,6 +72,8 @@ try {
         $id = [int]($one -replace '\D')
         $on = if ($one -eq 'r') { 1 } else { 200 + $id } # all texts have the id 1, the first tab's is found
         if ($one -like 'r*') { [void][Shot]::PostMessageW([Shot]::GetDlgItem($h, $on), 0x7B, 0, 0x640118); continue } # WM_CONTEXTMENU at 280, 100
+        if ($one -like 't*') { $one.Substring(1).ToCharArray() | ForEach-Object { [void][Shot]::PostMessageW([Shot]::Focus($h), 0x102, [int]$_, 0) }; continue } # WM_CHAR
+        if ($one -like 'c*') { [void][Shot]::PostMessageW([Shot]::GetDlgItem([Shot]::GetDlgItem($h, 30605), $id), 0xF5, 0, 0); continue }
         if ($one -like 'k*') { [void][Shot]::PostMessageW($h, 0x100, $id, 0); continue } # WM_KEYDOWN
         $button = if ($id -ge 90) { [Shot]::GetDlgItem($h, $id) } else { 0 } # 90 and up are buttons or commands without a control
         [void]$(if ($button -ne 0) { [Shot]::PostMessageW($button, 0xF5, 0, 0) } else { [Shot]::PostMessageW($h, 0x111, $id, 0) }) # BM_CLICK

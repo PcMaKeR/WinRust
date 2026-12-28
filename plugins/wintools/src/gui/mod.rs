@@ -196,6 +196,9 @@ pub fn run(main: HWND, keys: &[(bool, u16, usize)]) {
                     continue;
                 }
             }
+            if controls::inner(&m) { // win11
+                continue;
+            }
             if m.message == WM_KEYDOWN && m.wParam == VK_TAB as usize && !ctrl && controls::next_control(main, m.hwnd) {
                 continue;
             }

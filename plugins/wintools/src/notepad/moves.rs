@@ -17,7 +17,6 @@ fn selection(e: HWND) -> CHARRANGE {
 fn select(e: HWND, range: CHARRANGE) {
     send(e, EM_EXSETSEL, 0, &range as *const _ as isize);
     send(e, EM_SCROLLCARET, 0, 0);
-    unsafe { SetFocus(e) };
 }
 
 /// What is selected, for the Find box: None for nothing, for several lines and for more than one would search for.
@@ -36,32 +35,31 @@ fn one_line(s: String) -> Option<String> {
     (!s.trim().is_empty() && !s.contains(['\r', '\n', '\u{b}'])).then_some(s)
 }
 
-/// The next match after the selection, or the one before it; past the end the search goes on from the other side.
-fn find(back: bool) -> bool {
+/// The next match after the selection, or the one before it. Some(true): past the end, where the search went on from the other side.
+fn find(back: bool) -> Option<bool> {
     let needle = w(&FIND.with_borrow(|f| f.0.clone()));
-    if needle.len() < 2 {
-        return false;
-    }
     let e = edit();
     let sel = selection(e);
     let flags = if back { 0 } else { FR_DOWN } | if CASE.get() { FR_MATCHCASE } else { 0 };
     let starts = if back { [sel.cpMin, i32::MAX] } else { [sel.cpMax, 0] };
-    for from in starts {
+    for (turn, from) in starts.into_iter().enumerate().take(if super::win11::wraps() { 2 } else { 1 }) {
         let mut f: FINDTEXTEXW = unsafe { std::mem::zeroed() };
         f.chrg = CHARRANGE { cpMin: from, cpMax: if back { 0 } else { -1 } };
         f.lpstrText = needle.as_ptr();
         if send(e, EM_FINDTEXTEXW, flags as usize, &mut f as *mut _ as isize) >= 0 {
             select(e, f.chrgText);
-            return true;
+            super::win11::focus_text(e);
+            return Some(turn == 1);
         }
     }
-    false
+    None
 }
 
 pub(super) fn search(back: bool) {
-    if !find(back) {
-        info(main_h(), t!("Не найдено", "Not found", ja: "見つかりませんでした", pt: "Não encontrado", zh: "未找到", cs: "Nenalezeno", ko: "찾을 수 없음", tw: "找不到", uk: "Не знайдено", ar: "غير موجود", es: "No encontrado", fr: "Introuvable", de: "Nicht gefunden", tr: "Bulunamadı", pl: "Nie znaleziono"));
+    if FIND.with_borrow(|f| f.0.is_empty()) {
+        return super::win11::find_card(false);
     }
+    super::win11::found(find(back), back);
 }
 
 /// Skips up to `lines` line ends of `part`: how many are still to skip, and the place after the last one.
@@ -85,6 +83,7 @@ pub(super) fn go_to_line() {
         left > 0
     });
     select(e, CHARRANGE { cpMin: start, cpMax: start });
+    unsafe { SetFocus(e) };
 }
 
 /// The time and the date in the user's own format, at the caret.
