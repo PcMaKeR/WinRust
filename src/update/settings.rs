@@ -77,7 +77,7 @@ pub(super) fn check(work: &Path, approved: Option<&str>) -> Result<String, Strin
     engine::check_release_with_policy(&cfg, false, i18n::install::dev_wait_baseline().as_deref(), &CurlTransport, &targets, &put)
 }
 
-/// After install / uninstall: the task and the installer copy exist exactly while at least one plugin is installed. An
+/// After install / uninstall: the installer copy (with updates on, the task too) exists only while a plugin is installed. An
 /// antivirus can take the search's exe; its uninstall still needs the journal in home() to give Windows Search back.
 pub(crate) fn updater_sync() {
     if PLUGINS.iter().any(|p| (p.installed)()) || leftovers("rust-search") {
