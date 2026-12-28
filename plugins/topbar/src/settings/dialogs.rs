@@ -29,7 +29,8 @@ pub(crate) unsafe fn ask_color(owner: HWND, now: u32) -> Option<u32> {
 
 /// A file to save the looks to (`save`) or to read them from, the usual save/open dialog; None when cancelled.
 unsafe fn ask_look_file(save: bool) -> Option<String> {
-    pick_file(WIN.get(), save, "Text (*.txt)\0*.txt\0All files (*.*)\0*.*\0", "txt", "WinRust looks.txt")
+    pick_file(WIN.get(), save, t!("Текст (*.txt)\0*.txt\0Все файлы (*.*)\0*.*\0", "Text (*.txt)\0*.txt\0All files (*.*)\0*.*\0", ar: "نص (*.txt)\0*.txt\0كل الملفات (*.*)\0*.*\0", ja: "テキスト (*.txt)\0*.txt\0すべてのファイル (*.*)\0*.*\0", pt: "Texto (*.txt)\0*.txt\0Todos os arquivos (*.*)\0*.*\0", zh: "文本 (*.txt)\0*.txt\0所有文件 (*.*)\0*.*\0", es: "Texto (*.txt)\0*.txt\0Todos los archivos (*.*)\0*.*\0", de: "Text (*.txt)\0*.txt\0Alle Dateien (*.*)\0*.*\0", fr: "Texte (*.txt)\0*.txt\0Tous les fichiers (*.*)\0*.*\0", tr: "Metin (*.txt)\0*.txt\0Tüm dosyalar (*.*)\0*.*\0", tw: "文字檔 (*.txt)\0*.txt\0所有檔案 (*.*)\0*.*\0", ko: "텍스트 (*.txt)\0*.txt\0모든 파일 (*.*)\0*.*\0", uk: "Текст (*.txt)\0*.txt\0Усі файли (*.*)\0*.*\0", pl: "Tekst (*.txt)\0*.txt\0Wszystkie pliki (*.*)\0*.*\0"), "txt",
+        t!("Виды WinRust.txt", "WinRust looks.txt", ar: "مظاهر WinRust.txt", ja: "WinRust の外観.txt", pt: "Aparências do WinRust.txt", zh: "WinRust 外观.txt", es: "Aspectos de WinRust.txt", de: "WinRust-Designs.txt", fr: "Apparences WinRust.txt", tr: "WinRust görünümleri.txt", tw: "WinRust 外觀.txt", ko: "WinRust 모양.txt", uk: "Вигляди WinRust.txt", pl: "Wyglądy WinRust.txt"))
 }
 
 pub(crate) unsafe fn pick_file(owner: HWND, save: bool, filter_text: &str, extension: &str, default: &str) -> Option<String> {

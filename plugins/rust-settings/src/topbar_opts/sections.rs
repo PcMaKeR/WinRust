@@ -49,7 +49,7 @@ pub(super) fn choices(id: u8) -> (Vec<String>, Option<usize>) {
             t!("Ничего", "Nothing", ar: "لا شيء", tw: "無", zh: "不显示", es: "Nada", uk: "Нічого", fr: "Rien", de: "Nichts", tr: "Hiçbir şey", pl: "Nic").into(),
             t!("Часы", "The clock", ar: "الساعة", tw: "時鐘", zh: "时钟", es: "El reloj", uk: "Годинник", fr: "L’horloge", de: "Die Uhr", tr: "Saat", pl: "Zegar").into(),
         ], Some(island_rest() as usize)),
-        2 => (vec!["80%", "100%", "125%", "150%", "180%"].into_iter().map(Into::into).collect(), idx(&ISLAND_SIZES, read_opt("topbar-island-alert-size.txt"))),
+        2 => ([80, 100, 125, 150, 180].map(percent_label).to_vec(), idx(&ISLAND_SIZES, read_opt("topbar-island-alert-size.txt"))),
         3 => (vec![
             t!("Обычная", "Normal", ar: "عادي", ja: "標準", pt: "Normal", zh: "正常", cs: "Normální", es: "Normal", de: "Normal", fr: "Normale", tr: "Normal", tw: "正常", ko: "보통", uk: "Звичайна", pl: "Normalna").into(),
             t!("Быстрая", "Fast", ar: "سريع", ja: "速い", pt: "Rápida", zh: "快", cs: "Rychlá", es: "Rápida", de: "Schnell", fr: "Rapide", tr: "Hızlı", tw: "快", ko: "빠르게", uk: "Швидка", pl: "Szybka").into(),
@@ -60,7 +60,7 @@ pub(super) fn choices(id: u8) -> (Vec<String>, Option<usize>) {
             let cur = match read_opt("topbar-hide-delay.txt") { 0 => 2000, v => v };
             // 1 ms is "immediately", as in the bar's own settings (0 in the file means unset: the 2 s default)
             let mut v = vec![t!("Сразу", "Immediately", ar: "فورًا", ja: "すぐに", pt: "Imediatamente", zh: "立即", es: "Inmediatamente", de: "Sofort", fr: "Immédiatement", tr: "Hemen", tw: "立即", ko: "즉시", uk: "Одразу", pl: "Od razu").into()];
-            v.extend(HIDE_DELAYS[1..].iter().map(|ms| format!("{} s", *ms as f32 / 1000.0)));
+            v.extend(HIDE_DELAYS[1..].iter().map(|ms| super::editors::seconds(*ms as f32 / 1000.0)));
             (v, idx(&HIDE_DELAYS, cur))
         }
         6 => {
@@ -96,7 +96,7 @@ pub(super) fn choices(id: u8) -> (Vec<String>, Option<usize>) {
         ], Some(read_opt("topbar-indicator-style.txt").min(3) as usize)),
         12 => {
             let cur = match read_opt("topbar-font-percent.txt") { 0 => 100, v => v };
-            (TEXT_PCTS.iter().map(|v| format!("{v} %")).collect(), idx(&TEXT_PCTS, cur))
+            (TEXT_PCTS.iter().map(|v| tf!("{v} %", "{v} %", tr: "%{v}", tw: "{v} %")).collect(), idx(&TEXT_PCTS, cur))
         }
         13 => (vec![
             t!("Выкл.", "Off", ar: "إيقاف", ja: "オフ", pt: "Desligado", zh: "关", es: "Desactivado", tw: "關閉", uk: "Вимк.", fr: "Désactivé", de: "Aus", tr: "Kapalı", pl: "Wył.").into(),
@@ -136,10 +136,15 @@ pub(super) fn choices(id: u8) -> (Vec<String>, Option<usize>) {
             let cur = match read_opt("topbar-shot-quality.txt") { 0 => 90, q => q };
             (JPG_QUALS.iter().map(|q| q.to_string()).collect(), idx(&JPG_QUALS, cur))
         }
-        24 => (vec![sys_def(), "12 h".into(), "24 h".into()], Some(match clock_format().hour { 12 => 1, 24 => 2, _ => 0 })),
+        24 => {
+            let hours = |h: u8| tf!("{h} ч", "{h} h", ar: "{h} ساعة", tw: "{h} 小時", zh: "{h} 小时", ja: "{h} 時間", ko: "{h}시간", es: "{h} h", pt: "{h} h", uk: "{h} год", fr: "{h} h", de: "{h} Std.", tr: "{h} saat", pl: "{h} h");
+            (vec![sys_def(), hours(12), hours(24)], Some(match clock_format().hour { 12 => 1, 24 => 2, _ => 0 }))
+        }
         25 => {
             let roc = t!("ROC (Миньго)", "ROC (Minguo)", ar: "ROC (Minguo)", tw: "民國", zh: "民国", ja: "民国", es: "ROC (Minguo)", pt: "ROC (Minguo)", uk: "ROC (Міньґо)", fr: "ROC", de: "ROC", tr: "ROC", pl: "ROC (Minguo)").into();
-            (vec![sys_def(), "Y-M-D".into(), "D/M/Y".into(), roc], Some(clock_format().date.min(3) as usize))
+            let ymd = t!("Г-М-Д", "Y-M-D", ar: "سنة-شهر-يوم", tw: "年-月-日", zh: "年-月-日", ja: "年-月-日", ko: "년-월-일", es: "A-M-D", pt: "A-M-D", uk: "Р-М-Д", fr: "A-M-J", de: "J-M-T", tr: "Y-A-G", pl: "R-M-D").into();
+            let dmy = t!("Д/М/Г", "D/M/Y", ar: "يوم/شهر/سنة", tw: "日/月/年", zh: "日/月/年", ja: "日/月/年", ko: "일/월/년", es: "D/M/A", pt: "D/M/A", uk: "Д/М/Р", fr: "J/M/A", de: "T/M/J", tr: "G/A/Y", pl: "D/M/R").into();
+            (vec![sys_def(), ymd, dmy, roc], Some(clock_format().date.min(3) as usize))
         }
         29 => (vec![
             t!("Обычная", "Normal", ja: "標準", pt: "Normal", zh: "正常", cs: "Normální", es: "Normal", de: "Normal", fr: "Normale", tr: "Normal", tw: "正常", ko: "보통", uk: "Звичайна", pl: "Normalna").into(),

@@ -43,7 +43,8 @@ fn weekday_short(dow: usize) -> &'static str {
 pub(super) fn format_clock(f: ClockFormat, y: u16, m: u16, d: u16, h: u16, min: u16, sec: u16, sys: (&str, &str)) -> (String, String) {
     let mut time = match f.hour {
         12 => {
-            let (h12, ap) = match h { 0 => (12, "AM"), 1..=11 => (h, "AM"), 12 => (12, "PM"), _ => (h - 12, "PM") };
+            let (am, pm) = (t!("AM", "AM", tr: "ÖÖ", tw: "AM"), t!("PM", "PM", tr: "ÖS", tw: "PM"));
+            let (h12, ap) = match h { 0 => (12, am), 1..=11 => (h, am), 12 => (12, pm), _ => (h - 12, pm) };
             if f.seconds { format!("{h12:02}:{min:02}:{sec:02} {ap}") } else { format!("{h12:02}:{min:02} {ap}") }
         }
         24 => if f.seconds { format!("{h:02}:{min:02}:{sec:02}") } else { format!("{h:02}:{min:02}") },
@@ -177,7 +178,7 @@ unsafe fn paint_island(dc: HDC, ink: &mut Ink, b: RECT, t: &Theme, p: &dyn Fn(i3
     let ink_col = if on && island_op < 35 && t.light { t.fg } else { rgb(255, 255, 255) };
     unsafe {
         if on {
-            ink.body(11.5, &format!("{island_op}%"), RECT { left: b.right - p(80), top: b.top + p(6), right: b.right - p(14), bottom: b.top + p(24) }, t.dim, DT_RIGHT);
+            ink.body(11.5, &percent_label(island_op), RECT { left: b.right - p(80), top: b.top + p(6), right: b.right - p(14), bottom: b.top + p(24) }, t.dim, DT_RIGHT);
         }
         glass::with_canvas(dc, |g| {
             glass::fill_rounded_on(g, scr, t.card, 0.6, rd(12));
@@ -237,7 +238,7 @@ unsafe fn paint_bar(dc: HDC, ink: &mut Ink, b: RECT, t: &Theme, p: &dyn Fn(i32) 
     let bar = RECT { left: cx - bar_w / 2, top, right: cx + bar_w / 2, bottom: top + bh };
     let colors = [rgb(10, 132, 255), rgb(255, 159, 10), rgb(48, 209, 88), rgb(191, 90, 242)];
     unsafe {
-        ink.body(11.5, &format!("{side_txt} · {}%", st::bar_opacity()), RECT { left: b.right - p(140), top: b.top + p(6), right: b.right - p(14), bottom: b.top + p(24) }, t.dim, DT_RIGHT);
+        ink.body(11.5, &format!("{side_txt} · {}", percent_label(st::bar_opacity())), RECT { left: b.right - p(140), top: b.top + p(6), right: b.right - p(14), bottom: b.top + p(24) }, t.dim, DT_RIGHT);
         glass::with_canvas(dc, |g| {
             glass::fill_rounded_on(g, bar, t.card, alpha, rd(if fit { 18 } else { 10 }));
             for (i, c) in colors.iter().enumerate() {

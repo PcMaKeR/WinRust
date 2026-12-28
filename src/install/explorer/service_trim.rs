@@ -58,7 +58,7 @@ pub(super) fn trim_write((key, name): Dword<'_>, value: u32) -> Result<(), Strin
         return Err(trim_registry_error(key, name, code));
     }
     if trim_read((key, name))? != Some(value) {
-        return Err(tf!("{key}: не удалось подтвердить запись {name}", "{key}: could not verify the write to {name}", ar: "{key}: تعذر التحقق من الكتابة إلى {name}", ja: "{key}: {name} への書き込みを確認できませんでした", pt: "{key}: não foi possível verificar a gravação em {name}", zh: "{key}：无法确认对 {name} 的写入", es: "{key}: no se pudo verificar la escritura en {name}", de: "{key}: Schreibvorgang auf {name} konnte nicht überprüft werden", fr: "{key} : impossible de vérifier l’écriture de {name}", tr: "{key}: yazma işlemi tamamlanamadı {name}", tw: "{key}：無法驗證寫入至 {name} 的結果", uk: "{key}: не вдалося підтвердити запис {name}", pl: "{key}: nie udało się potwierdzić zapisu do {name}"));
+        return Err(tf!("{key}: не удалось подтвердить запись {name}", "{key}: could not verify the write to {name}", ar: "{key}: تعذر التحقق من الكتابة إلى {name}", ja: "{key}: {name} への書き込みを確認できませんでした", pt: "{key}: não foi possível verificar a gravação em {name}", zh: "{key}：无法确认对 {name} 的写入", es: "{key}: no se pudo verificar la escritura en {name}", de: "{key}: Schreibvorgang auf {name} konnte nicht überprüft werden", fr: "{key} : impossible de vérifier l’écriture de {name}", tr: "{key}: {name} yazma işlemi doğrulanamadı", tw: "{key}：無法驗證寫入至 {name} 的結果", uk: "{key}: не вдалося підтвердити запис {name}", pl: "{key}: nie udało się potwierdzić zapisu do {name}"));
     }
     Ok(())
 }

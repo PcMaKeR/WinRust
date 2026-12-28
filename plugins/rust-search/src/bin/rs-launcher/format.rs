@@ -10,7 +10,12 @@ pub(crate) fn size_text(b: u64) -> String {
         ..1_073_741_824 => (b as f64 / 1_048_576.0, "MB"),
         _ => (b as f64 / 1_073_741_824.0, "GB"),
     };
-    format!("{v:.1} {u}")
+    winrust_common::numbers::local(winrust_common::lang!(), format!("{v:.1} {u}"))
+}
+
+/// An English text of the mod or app store (catalog entry, install error) in the user's language, where common/src/tables.rs has it.
+pub(crate) fn catalog_text(s: &str) -> &str {
+    winrust_common::tables::text(winrust_common::lang!(), s).unwrap_or(s)
 }
 
 /// "3 файла", "3 files", "3 ファイル", "3 arquivos", "3 个文件": Russian needs three forms, the others one.

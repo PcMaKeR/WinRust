@@ -237,7 +237,7 @@ pub(super) fn activate(h: HWND, part: Part) {
     match part {
         Part::Menu(i) => open_menu(h, i),
         Part::Open => {
-            if let Some(p) = open_file(h, FILTER) {
+            if let Some(p) = open_file(h, &filter()) {
                 open_all(h, vec![p]);
             }
         }

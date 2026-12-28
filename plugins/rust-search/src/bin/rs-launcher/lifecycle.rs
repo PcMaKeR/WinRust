@@ -245,7 +245,7 @@ pub(crate) unsafe fn refresh(h: HWND) {
 /// `text:phrase`: reading files takes seconds, so the card says so at once and the files replace that row.
 pub(crate) unsafe fn search_text(h: HWND, seq: u64, q: String) {
     use std::sync::atomic::Ordering::SeqCst;
-    let hint = |title: &str| quick::row(title, r"text:phrase *.rs C:\folder", "\u{E721}", "");
+    let hint = |title: &str| quick::row(title, winrust_common::t!(r"text:phrase *.rs C:\folder", r"text:phrase *.rs C:\folder", tr: r"text:ifade *.rs C:\klasör"), "\u{E721}", "");
     let Some(query) = content::parse(&q) else {
         return apply_results(h, vec![hint(winrust_common::t!("Введите текст для поиска в файлах", "Type the text to find inside files", ar: "اكتب النص المراد العثور عليه داخل الملفات", ja: "ファイル内で探すテキストを入力", pt: "Digite o texto a procurar nos arquivos", zh: "输入要在文件中查找的文字", es: "Escribe el texto que buscar en los archivos", de: "Text eingeben, der in Dateien gesucht wird", fr: "Saisissez le texte à chercher dans les fichiers", tr: "Dosyaların içinde aranacak metni yazın", tw: "輸入要在檔案中尋找的文字", ko: "파일에서 찾을 텍스트를 입력하세요", uk: "Введіть текст для пошуку у файлах", pl: "Wpisz tekst do znalezienia w plikach"))]);
     };

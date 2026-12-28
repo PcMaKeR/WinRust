@@ -38,16 +38,16 @@ pub struct Adapter {
 pub fn speed_text(bits_per_sec: u64) -> Option<String> {
     match bits_per_sec / 1_000_000 {
         0 => None,
-        m if m >= 1000 => Some(tf!("{} Гбит/с", "{} Gbps", ar: "{} Gbps", ja: "{} Gbps", pt: "{} Gbps", zh: "{} Gbps", es: "{} Gbps", de: "{} Gbit/s", fr: "{} Gbit/s", tw: "{} Gbps", uk: "{} Гбіт/с", pl: "{} Gb/s", m as f64 / 1000.0)),
-        m => Some(tf!("{} Мбит/с", "{} Mbps", ar: "{} Mbps", ja: "{} Mbps", pt: "{} Mbps", zh: "{} Mbps", es: "{} Mbps", de: "{} Mbit/s", fr: "{} Mbit/s", tw: "{} Mbps", uk: "{} Мбіт/с", pl: "{} Mb/s", m)),
+        m if m >= 1000 => Some(winrust_common::numbers::local(lang!(), tf!("{} Гбит/с", "{} Gbps", ar: "{} Gbps", ja: "{} Gbps", pt: "{} Gbps", zh: "{} Gbps", es: "{} Gbps", de: "{} Gbit/s", fr: "{} Gbit/s", tr: "{} Gb/sn", tw: "{} Gbps", uk: "{} Гбіт/с", pl: "{} Gb/s", m as f64 / 1000.0))),
+        m => Some(tf!("{} Мбит/с", "{} Mbps", ar: "{} Mbps", ja: "{} Mbps", pt: "{} Mbps", zh: "{} Mbps", es: "{} Mbps", de: "{} Mbit/s", fr: "{} Mbit/s", tr: "{} Mb/sn", tw: "{} Mbps", uk: "{} Мбіт/с", pl: "{} Mb/s", m)),
     }
 }
 
 fn bytes_text(b: u64) -> String {
-    match b as f64 / 1_048_576.0 {
+    winrust_common::numbers::local(lang!(), match b as f64 / 1_048_576.0 {
         m if m >= 1024.0 => format!("{:.1} GB", m / 1024.0),
         m => format!("{m:.1} MB"),
-    }
+    })
 }
 
 /// A link-local IPv4 address (169.254.x.x): the adapter is up but got no address from DHCP.

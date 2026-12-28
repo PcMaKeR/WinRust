@@ -63,7 +63,7 @@ impl Glass {
                     screens::picker(ui, bars, &mut picked, &mut own);
                     section(ui, t!("Материал", "Material", ar: "الخامة", zh: "材质", es: "Material", tr: "Malzeme", tw: "材質", uk: "Матеріал", de: "Material", pl: "Materiał"), |ui| {
                         ui.spacing = 4.0;
-                        SettingsRow::new(t!("Жидкое стекло", "Liquid Glass", zh: "液态玻璃", es: "Vidrio líquido", tw: "液態玻璃", uk: "Рідке скло", ar: "زجاج سائل", de: "Liquid Glass", pl: "Płynne szkło")).icon(Icon::Drop, Color::TEAL).show(ui, |ui| {
+                        SettingsRow::new(t!("Жидкое стекло", "Liquid Glass", zh: "液态玻璃", es: "Vidrio líquido", tw: "液態玻璃", uk: "Рідке скло", ar: "زجاج سائل", de: "Liquid Glass", tr: "Liquid Glass", pl: "Płynne szkło")).icon(Icon::Drop, Color::TEAL).show(ui, |ui| {
                             ui.add(Toggle::new(&mut cfg.liquid));
                         });
                         ui.separator();
@@ -160,8 +160,8 @@ impl Glass {
                             let mut on = apps.contains(exe);
                             let display_name = match exe.as_str() {
                                 "explorer.exe" => t!("Проводник", "File Explorer", zh: "文件资源管理器", es: "Explorador de archivos", tr: "Dosya Gezgini", tw: "檔案總管", uk: "Провідник", ar: "مستكشف الملفات", de: "Datei-Explorer", pl: "Eksplorator plików"),
-                                "chrome.exe" => t!("Google Chrome", "Google Chrome", zh: "Google Chrome", es: "Google Chrome", tw: "Google Chrome", uk: "Google Chrome", ar: "Google Chrome", de: "Google Chrome", pl: "Google Chrome"),
-                                "msedge.exe" => t!("Microsoft Edge", "Microsoft Edge", zh: "Microsoft Edge", es: "Microsoft Edge", tw: "Microsoft Edge", uk: "Microsoft Edge", ar: "Microsoft Edge", de: "Microsoft Edge", pl: "Microsoft Edge"),
+                                "chrome.exe" => t!("Google Chrome", "Google Chrome", zh: "Google Chrome", es: "Google Chrome", tw: "Google Chrome", uk: "Google Chrome", ar: "Google Chrome", de: "Google Chrome", tr: "Google Chrome", pl: "Google Chrome"),
+                                "msedge.exe" => t!("Microsoft Edge", "Microsoft Edge", zh: "Microsoft Edge", es: "Microsoft Edge", tw: "Microsoft Edge", uk: "Microsoft Edge", ar: "Microsoft Edge", de: "Microsoft Edge", tr: "Microsoft Edge", pl: "Microsoft Edge"),
                                 "notepad.exe" => t!("Блокнот", "Notepad", zh: "记事本", es: "Bloc de notas", tr: "Not Defteri", tw: "記事本", uk: "Блокнот", ar: "المفكرة", de: "Editor", pl: "Notatnik"),
                                 _ => name.as_str(),
                             };

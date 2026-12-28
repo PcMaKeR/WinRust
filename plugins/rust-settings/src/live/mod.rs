@@ -255,8 +255,8 @@ pub(super) fn screen_text() -> String {
     let (mut list, cur) = screen_choices();
     cur.filter(|&i| i < list.len()).map(|i| list.swap_remove(i)).unwrap_or_default()
 }
-fn volume_text() -> String { format!("{}%", Live::load().volume) }
-fn speed_text() -> String { format!("{}%", Live::load().speed) }
+fn volume_text() -> String { percent_label(Live::load().volume) }
+fn speed_text() -> String { percent_label(Live::load().speed) }
 fn fit_text() -> String {
     if Live::load().fit {
         t!("Целиком", "Fit", ar: "ملاءمة", ja: "全体を表示", pt: "Ajustar", zh: "适应", es: "Ajustar", de: "Anpassen", fr: "Ajuster", tr: "Sığdır", tw: "符合", ko: "맞춤", uk: "Умістити", pl: "Dopasuj").into()

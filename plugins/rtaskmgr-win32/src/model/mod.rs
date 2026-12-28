@@ -139,13 +139,19 @@ pub fn dec(v: f64, digits: usize) -> String {
     if dot!() { s } else { s.replace('.', ",") }
 }
 
+/// "40%", in Turkish "%40".
+pub fn percent(v: impl Into<f64>) -> String {
+    let v = v.into();
+    tf!("{v:.0}%", "{v:.0}%", tr: "%{v:.0}", tw: "{v:.0}%")
+}
+
 pub fn fmt_cpu(v: f32) -> String {
-    if v < 0.05 { "0%".into() } else { format!("{}%", dec(v as f64, 1)) }
+    if v < 0.05 { percent(0) } else { tf!("{}%", "{}%", tr: "%{}", tw: "{}%", dec(v as f64, 1)) }
 }
 
 pub fn fmt_mem_ru(b: u64) -> String {
     let mb = b as f64 / 1_048_576.0;
-    if mb >= 1000.0 { tf!("{} МБ", "{} MB", ar: "{} MB", ja: "{} MB", pt: "{} MB", zh: "{} MB", es: "{} MB", fr: "{} Mo", tw: "{} MB", uk: "{} МБ", de: "{} MB", pl: "{} MB", { let g = group_thousands(mb as u64); if dot!() { g } else { g.replace(',', " ") } }) } else if mb >= 100.0 { tf!("{} МБ", "{} MB", ar: "{} MB", ja: "{} MB", pt: "{} MB", zh: "{} MB", es: "{} MB", fr: "{} Mo", tw: "{} MB", uk: "{} МБ", de: "{} MB", pl: "{} MB", dec(mb, 0)) } else { tf!("{} МБ", "{} MB", ar: "{} MB", ja: "{} MB", pt: "{} MB", zh: "{} MB", es: "{} MB", fr: "{} Mo", tw: "{} MB", uk: "{} МБ", de: "{} MB", pl: "{} MB", dec(mb, 1)) }
+    if mb >= 1000.0 { tf!("{} МБ", "{} MB", ar: "{} MB", ja: "{} MB", pt: "{} MB", zh: "{} MB", es: "{} MB", fr: "{} Mo", tw: "{} MB", uk: "{} МБ", de: "{} MB", pl: "{} MB", { let g = group_thousands(mb as u64); if dot!() { g } else { g.replace(',', if lang!() == winrust_common::Lang::Tr { "." } else { " " }) } }) } else if mb >= 100.0 { tf!("{} МБ", "{} MB", ar: "{} MB", ja: "{} MB", pt: "{} MB", zh: "{} MB", es: "{} MB", fr: "{} Mo", tw: "{} MB", uk: "{} МБ", de: "{} MB", pl: "{} MB", dec(mb, 0)) } else { tf!("{} МБ", "{} MB", ar: "{} MB", ja: "{} MB", pt: "{} MB", zh: "{} MB", es: "{} MB", fr: "{} Mo", tw: "{} MB", uk: "{} МБ", de: "{} MB", pl: "{} MB", dec(mb, 1)) }
 }
 
 pub fn fmt_disk_ru(bps: f64) -> String {
@@ -158,7 +164,7 @@ pub fn fmt_net_ru(bps: f64, known: bool) -> String {
         return "—".into();
     }
     let mbit = bps * 8.0 / 1e6;
-    if mbit < 0.05 { t!("0 Мбит/с", "0 Mbps", ar: "0 Mbps", ja: "0 Mbps", pt: "0 Mbps", zh: "0 Mbps", es: "0 Mbps", de: "0 Mbit/s", fr: "0 Mbit/s", tw: "0 Mbps", uk: "0 Мбіт/с", pl: "0 Mb/s").into() } else { tf!("{} Мбит/с", "{} Mbps", ar: "{} Mbps", ja: "{} Mbps", pt: "{} Mbps", zh: "{} Mbps", es: "{} Mbps", de: "{} Mbit/s", fr: "{} Mbit/s", tw: "{} Mbps", uk: "{} Мбіт/с", pl: "{} Mb/s", dec(mbit, 1)) }
+    if mbit < 0.05 { t!("0 Мбит/с", "0 Mbps", ar: "0 Mbps", ja: "0 Mbps", pt: "0 Mbps", zh: "0 Mbps", es: "0 Mbps", de: "0 Mbit/s", fr: "0 Mbit/s", tr: "0 Mb/sn", tw: "0 Mbps", uk: "0 Мбіт/с", pl: "0 Mb/s").into() } else { tf!("{} Мбит/с", "{} Mbps", ar: "{} Mbps", ja: "{} Mbps", pt: "{} Mbps", zh: "{} Mbps", es: "{} Mbps", de: "{} Mbit/s", fr: "{} Mbit/s", tr: "{} Mb/sn", tw: "{} Mbps", uk: "{} Мбіт/с", pl: "{} Mb/s", dec(mbit, 1)) }
 }
 
 

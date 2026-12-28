@@ -78,7 +78,7 @@ pub(crate) unsafe fn mod_got(h: HWND, got: ModGot) {
     };
     let body = if let Some(perms) = perms {
         let perms = perms.describe();
-        let head = |k| script::header(&text, k).unwrap_or("").to_string();
+        let head = |k| catalog_text(script::header(&text, k).unwrap_or("")).to_string();
         let can = if perms.is_empty() {
             t!("Разрешений не просит: только свои хоткеи, команды и уведомления.", "Asks for no permissions: only its own hotkeys, commands and messages.", ar: "لا يطلب أي أذونات: اختصاراته وأوامره ورسائله فقط.", ja: "権限は不要です: 自分のホットキー、コマンド、通知のみ。", pt: "Não pede permissões: só os próprios atalhos, comandos e mensagens.", zh: "不需要任何权限：只有自己的快捷键、命令和提示。", es: "No pide permisos: solo sus propios atajos, comandos y mensajes.", de: "Verlangt keine Berechtigungen: nur eigene Hotkeys, Befehle und Meldungen.", fr: "Ne demande aucune autorisation : uniquement ses propres raccourcis clavier, commandes et messages.", tr: "İzin istemiyor: yalnızca kendi kısayolları, komutları ve mesajları.", tw: "不需要任何權限：僅使用自身的快速鍵、命令與訊息。", uk: "Дозволів не запитує: лише власні гарячі клавіші, команди та сповіщення.", pl: "Nie prosi o żadne uprawnienia: tylko własne skróty, polecenia i komunikaty.").to_string()
         } else {

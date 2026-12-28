@@ -107,12 +107,18 @@ const SHOT_TEMPLATE: &str = "\
 # name: %Y %m %d %H %M %S, %window (the program in front), %%
 name = Screenshot %Y-%m-%d %H-%M-%S
 ";
+const SHOT_TEMPLATE_TR: &str = "\
+# WinRust ekran görüntüleri. Dosyayı kaydedin; bir sonraki ekran görüntüsü bu ayarları kullanır.
+# folder = D:\\Ekran Görüntüleri
+# name: %Y %m %d %H %M %S, %window (öndeki program), %%
+name = Ekran görüntüsü %Y-%m-%d %H-%M-%S
+";
 
 /// The text to change and write back. None when the file exists but cannot be read exactly: writing would lose the user's settings.
 fn shot_text() -> Option<String> {
     match std::fs::read(shot::cfg_file()) {
         Ok(b) => shotcfg::exact(&b),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(SHOT_TEMPLATE.replace('\n', "\r\n")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(t!(SHOT_TEMPLATE, SHOT_TEMPLATE, tr: SHOT_TEMPLATE_TR).replace('\n', "\r\n")),
         Err(_) => None,
     }
 }
@@ -121,7 +127,7 @@ fn shot_text() -> Option<String> {
 pub(super) unsafe fn edit_hide_file() {
     let file = appdata_file("topbar-hide-tray-icons.txt");
     if !file.is_file() {
-        let _ = std::fs::write(&file, "# Tray icons to hide, one per line: an exe name (steam.exe) or a GUID as 32 hex digits.\n# Restart the bar to apply.\n");
+        let _ = std::fs::write(&file, t!("# Tray icons to hide, one per line: an exe name (steam.exe) or a GUID as 32 hex digits.\n# Restart the bar to apply.\n", "# Tray icons to hide, one per line: an exe name (steam.exe) or a GUID as 32 hex digits.\n# Restart the bar to apply.\n", tw: "# 要隱藏的系統匣圖示，每行一個：exe 名稱 (steam.exe) 或以 32 個十六進位數字表示的 GUID。\n# 重新啟動工作列後生效。\n", tr: "# Gizlenecek sistem tepsisi simgeleri, her satıra bir tane: exe adı (steam.exe) veya 32 onaltılık basamaktan oluşan GUID.\n# Uygulamak için çubuğu yeniden başlatın.\n"));
     }
     i18n::launch::executable_args(std::path::Path::new(&i18n::launch::system_program("notepad")), &[&file.to_string_lossy()]);
 }
@@ -188,7 +194,7 @@ pub(super) unsafe fn shot_rows() -> Vec<Row> {
     ];
     names::rows(&mut v, &c.name);
     v.extend([
-        Row::new(t!("Шаблон имени (текстовый файл)", "Name template (text file)", ar: "قالب الاسم (ملف نصي)", ja: "ファイル名 (テキスト)", pt: "Nome do arquivo (arquivo de texto)", zh: "文件名模板（文本文件）", es: "Plantilla de nombre (archivo de texto)", tw: "檔名範本（文字檔）", uk: "Шаблон імені (текстовий файл)", fr: "Modèle de nom (fichier texte)", de: "Namensvorlage (Textdatei)", tr: "Ad şablonu (metin dosyası)", pl: "Szablon nazwy (plik tekstowy)"), Kind::Action, |_| edit_shot_file()).hint(if c.name.is_empty() { shotcfg::DEFAULT_NAME.to_string() } else { c.name.clone() }),
+        Row::new(t!("Шаблон имени (текстовый файл)", "Name template (text file)", ar: "قالب الاسم (ملف نصي)", ja: "ファイル名 (テキスト)", pt: "Nome do arquivo (arquivo de texto)", zh: "文件名模板（文本文件）", es: "Plantilla de nombre (archivo de texto)", tw: "檔名範本（文字檔）", uk: "Шаблон імені (текстовий файл)", fr: "Modèle de nom (fichier texte)", de: "Namensvorlage (Textdatei)", tr: "Ad şablonu (metin dosyası)", pl: "Szablon nazwy (plik tekstowy)"), Kind::Action, |_| edit_shot_file()).hint(if c.name.is_empty() { shotcfg::default_name().to_string() } else { c.name.clone() }),
         head(t!("Формат", "Format", ar: "التنسيق", ja: "形式", pt: "Formato", zh: "格式", es: "Formato", tw: "格式", uk: "Формат", fr: "Format", de: "Format", tr: "Biçim", pl: "Format")),
         choice(t!("Формат файла", "File format", ar: "تنسيق الملف", ja: "ファイル形式", pt: "Formato do arquivo", zh: "文件格式", es: "Formato de archivo", tw: "檔案格式", uk: "Формат файлу", fr: "Format du fichier", de: "Dateiformat", tr: "Dosya biçimi", pl: "Format pliku"), &[(0, "PNG".to_string()), (1, "JPG".to_string()), (2, "WEBP".to_string())], crate::opt(Opt::ShotFormat), |f| crate::set_opt(Opt::ShotFormat, f)),
     ]);

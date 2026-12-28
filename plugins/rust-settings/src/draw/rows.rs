@@ -105,7 +105,7 @@ pub(super) unsafe fn paint_rows(mem: HDC, a: &App, t: Theme, view: RECT, scroll:
                     }
                 }
                 Row::Progress(label, pct) => {
-                    let pct_s = format!("{pct}%");
+                    let pct_s = percent_label(pct);
                     let pw = text_width(mem, body, &pct_s);
                     let top_r = RECT { top: r.top + p(6), bottom: r.top + p(28), ..inner };
                     ink.body(14.5, label, RECT { right: top_r.right - pw - p(12), ..top_r }, t.fg, DT_LEFT);

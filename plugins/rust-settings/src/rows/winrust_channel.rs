@@ -82,6 +82,11 @@ pub(crate) fn check_dev_builds_anon() {
     });
 }
 
+/// The status of an available build: right after a check, and after a restart from the saved note.
+pub(super) fn available_note(short: &str) -> String {
+    tf!("Доступна сборка: Commit {short}", "Available: Commit {short}", ar: "متوفر: Commit {short}", ja: "利用可能: Commit {short}", pt: "Disponível: Commit {short}", zh: "可用：Commit {short}", cs: "K dispozici: Commit {short}", es: "Disponible: Commit {short}", de: "Verfügbar: Commit {short}", fr: "Disponible : Commit {short}", tr: "Mevcut: Commit {short}", tw: "可用建置：Commit {short}", ko: "사용 가능: Commit {short}", uk: "Доступно: Commit {short}", pl: "Dostępna: Commit {short}")
+}
+
 fn finish_dev_check(ep: u64, res: Result<DevBuild, DevError>, installed: Option<winrust_common::install::DevBuildIdentity>) {
     if ep != current_epoch() {
         return; // discard stale result from a previous channel
@@ -94,7 +99,7 @@ fn finish_dev_check(ep: u64, res: Result<DevBuild, DevError>, installed: Option<
                 DevUiState {
                     available: Some(b),
                     epoch: ep,
-                    note: tf!("Доступна сборка: Commit {short}", "Available: Commit {short}", ar: "متوفر: Commit {short}", ja: "利用可能: Commit {short}", pt: "Disponível: Commit {short}", zh: "可用：Commit {short}", cs: "K dispozici: Commit {short}", es: "Disponible: Commit {short}", de: "Verfügbar: Commit {short}", fr: "Disponible : Commit {short}", tr: "Mevcut: Commit {short}", tw: "可用建置：Commit {short}", ko: "사용 가능: Commit {short}", uk: "Доступно: Commit {short}", pl: "Dostępna: Commit {short}"),
+                    note: available_note(&short),
                     ..Default::default()
                 }
             }

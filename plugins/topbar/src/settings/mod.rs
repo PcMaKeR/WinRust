@@ -288,7 +288,7 @@ pub(crate) unsafe fn apply_opacity(hwnd: HWND) {
 }
 
 fn pct(v: impl std::fmt::Display) -> String {
-    format!("{v} %")
+    tf!("{v} %", "{v} %", tw: "{v} %", tr: "%{v}")
 }
 
 /// Height of the Bar menu editor's picture of the menu, in logical px: the menu's own paddings, its rows, and

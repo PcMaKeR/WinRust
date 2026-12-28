@@ -72,7 +72,7 @@ pub(in crate::fly::draw) unsafe fn paint_volume(dc: HDC, w: i32, h: i32, f_txt: 
         fill_round(dc, g.knob_x - 1.0, yy - 1.0, g.kd + 2.0, g.kd + 2.0, g.kd / 2.0 + 1.0, rgb(0, 0, 0), 0.16);
         fill_round(dc, g.knob_x, yy, g.kd, g.kd, g.kd / 2.0, white, 1.0);
         SelectObject(dc, f_semi);
-        text(dc, &format!("{vpct}%"), RECT { left: vol_rc.right - sc(SL_PCT_W), right: vol_rc.right - sc(4), ..vol_rc }, pal().text, DT_RIGHT);
+        text(dc, &crate::shared::percent(vpct), RECT { left: vol_rc.right - sc(SL_PCT_W), right: vol_rc.right - sc(4), ..vol_rc }, pal().text, DT_RIGHT);
         return;
     }
 
@@ -99,7 +99,7 @@ pub(in crate::fly::draw) unsafe fn paint_volume(dc: HDC, w: i32, h: i32, f_txt: 
     // Interactive volume track + percentage readout
     track(dc, vol_rc, vpct as f32 / 100.0);
     SelectObject(dc, f_semi);
-    text(dc, &format!("{vpct}%"), RECT { left: vol_rc.right - sc(SL_PCT_W), right: vol_rc.right - sc(4), ..vol_rc }, pal().dim, DT_RIGHT);
+    text(dc, &crate::shared::percent(vpct), RECT { left: vol_rc.right - sc(SL_PCT_W), right: vol_rc.right - sc(4), ..vol_rc }, pal().dim, DT_RIGHT);
 }
 
 #[cfg(test)]

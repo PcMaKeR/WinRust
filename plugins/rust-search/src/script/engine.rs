@@ -66,7 +66,7 @@ pub(super) fn engine(host: Arc<dyn Host>, ctx: Ctx, perms: Perms, reg: Option<Ar
                 None => {
                     let d = text_of(&default).ok_or("setting: value is nested too deep")?;
                     kv.push((key.to_string(), d.clone()));
-                    kv_write(&f, &kv, &format!("# {}: change the values, the mod reads them the next time it uses them\n", c.name));
+                    kv_write(&f, &kv, &tf!("# {}: change the values, the mod reads them the next time it uses them\n", "# {}: change the values, the mod reads them the next time it uses them\n", tr: "# {}: değerleri değiştirin; mod bunları bir sonraki kullanımda okur\n", tw: "# {}：請修改這些值，模組下次使用時會讀取\n", c.name));
                     Ok(value_of(d, default))
                 }
             }

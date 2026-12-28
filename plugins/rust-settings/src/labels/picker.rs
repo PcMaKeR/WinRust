@@ -33,7 +33,7 @@ pub(crate) fn choices(op: Op) -> Option<(Vec<String>, Option<usize>)> {
         Op::Orient => (orient_names().iter().map(|s| s.to_string()).collect(), display::orientation().map(|o| o as usize)),
         Op::Scale => {
             let (v, i) = display::scales()?;
-            (v.iter().map(|p| format!("{p}%")).collect(), Some(i))
+            (v.iter().map(percent_label).collect(), Some(i))
         }
         Op::Monitor => (display::monitor_names(), Some(display::selected_index())),
         Op::Topology if display::connected() > 1 => {

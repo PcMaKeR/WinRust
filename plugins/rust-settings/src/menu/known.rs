@@ -7,7 +7,8 @@
 //! │ 3. 新条目按分组追加到对应小节末尾；同一 CLSID 只能出现一次（测试会检查）。 │
 //! │ 4. 说明写“它能做什么”，例如“7-Zip：压缩/解压子菜单”，不要只写软件名。      │
 //! │ 5. 未收录的 CLSID 不显示功能行；可在本文件补充。                            │
-//! │ 6. 语言：简体中文 / 繁体中文显示中文，其余语言显示英文（与 `t!` 的回退一致）。│
+//! │ 6. 语言：简体中文 / 繁体中文显示中文；其余语言以英文说明为键，在           │
+//! │    `common/src/tables.rs` 中查找译文，没有译文则显示英文。                 │
 //! │ 7. 想核对某 CLSID 属于哪个菜单：`reg query "HKCR\CLSID\{...}"` 或用          │
 //! │    ShellExView 按 Type=Context Menu 筛选，或在右键菜单设置页展开该项查看     │
 //! │    DLL/EXE 与注册表键。                                                   │
@@ -15,10 +16,10 @@
 //!
 //! 本文件是纯数据表（ADR-0001 对数据表的行数豁免以测试与审查为准），其余逻辑在 `menu.rs` 与 `menu/detail.rs`。
 
-/// 查找 CLSID 对应的功能说明（简体/繁体中文用中文，其余语言用英文）。
+/// 查找 CLSID 对应的功能说明（简体/繁体中文用中文，其余语言用 `tables.rs` 中的译文，没有则用英文）。
 pub(super) fn describe(clsid: &str) -> Option<&'static str> {
     let (_, zh, en) = KNOWN.iter().find(|(id, ..)| id.eq_ignore_ascii_case(clsid))?;
-    Some(if matches!(lang!(), winrust_common::Lang::Zh | winrust_common::Lang::ZhTw) { zh } else { en })
+    Some(if matches!(lang!(), winrust_common::Lang::Zh | winrust_common::Lang::ZhTw) { zh } else { winrust_common::tables::text(lang!(), en).unwrap_or(en) })
 }
 
 /// 数据表：`(CLSID, 中文功能说明, English description)`。修改时请同步上面的说明并保持一行一条。

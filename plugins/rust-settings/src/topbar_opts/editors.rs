@@ -50,6 +50,15 @@ pub(super) fn bar_monitor_text(i: usize, devices: &[String]) -> Option<&String> 
 const SHOT_TEMPLATE: &str = "# WinRust screenshots.\r\n# folder = D:\\Screenshots\r\nname = Screenshot %Y-%m-%d %H-%M-%S\r\n";
 const HIDE_TRAY_TEMPLATE: &str = "# Tray icons to hide, one per line: exe name (steam.exe) or 32-hex-digit GUID.\r\n# Restart topbar to apply.\r\n";
 
+fn shot_template() -> &'static str {
+    t!(SHOT_TEMPLATE, SHOT_TEMPLATE, tr: "# WinRust ekran görüntüleri.\r\n# folder = D:\\Ekran Görüntüleri\r\nname = Ekran görüntüsü %Y-%m-%d %H-%M-%S\r\n")
+}
+
+/// "1.5 s", in Turkish "1,5 sn".
+pub(super) fn seconds(v: f32) -> String {
+    winrust_common::numbers::local(lang!(), tf!("{v} с", "{v} s", ar: "{v} ثانية", ja: "{v} 秒", pt: "{v} s", zh: "{v} 秒", cs: "{v} s", es: "{v} s", de: "{v} s", fr: "{v} s", tr: "{v} sn", tw: "{v} 秒", ko: "{v}초", uk: "{v} с", pl: "{v} s"))
+}
+
 pub(super) fn with_kv_line(text: &str, key: &str, val: &str) -> String {
     let mut found = false;
     let mut out: Vec<String> = text.lines().map(|l| {
@@ -112,12 +121,12 @@ pub(super) fn extra_choices(id: u8) -> Option<(Vec<String>, Option<usize>)> {
     match id {
         26 => {
             let cur = match read_opt("topbar-dim-strength.txt") { 0 => 70, v => v };
-            Some((DIM_STRENGTHS.iter().map(|s| format!("{s} %")).collect(), DIM_STRENGTHS.iter().position(|&v| v == cur)))
+            Some((DIM_STRENGTHS.iter().map(|s| tf!("{s} %", "{s} %", tr: "%{s}", tw: "{s} %")).collect(), DIM_STRENGTHS.iter().position(|&v| v == cur)))
         }
         27 => {
             let labels = vec![
                 t!("Сразу", "Immediately", ar: "فورًا", zh: "立即", tw: "立即", es: "Inmediatamente", ja: "すぐ", pt: "Imediatamente", uk: "Одразу", fr: "Immédiatement", de: "Sofort", tr: "Hemen", pl: "Od razu").into(),
-                "0.3 s".into(), "0.6 s".into(), "1.5 s".into(), "3 s".into(),
+                seconds(0.3), seconds(0.6), seconds(1.5), seconds(3.0),
             ];
             let cur = read_opt("topbar-dim-delay.txt");
             Some((labels, DIM_DELAYS.iter().position(|&v| v == cur)))
@@ -130,7 +139,7 @@ pub(super) fn extra_choices(id: u8) -> Option<(Vec<String>, Option<usize>)> {
         ], Some(match read_opt("topbar-widget-network.txt") { 0 => 0, 2 => 2, 3 => 3, _ => 1 }))),
         31 => {
             let mut labels = vec![t!("Как у панели", "Follow taskbar", ar: "مثل شريط المهام", ja: "タスクバーに合わせる", pt: "Seguir a barra", zh: "跟随任务栏", cs: "Podle panelu", es: "Seguir la barra", de: "Wie Taskleiste", fr: "Comme la barre", tr: "Çubukla aynı", tw: "跟隨工作列", ko: "작업 표시줄 따름", uk: "Як у панелі", pl: "Jak pasek zadań").into()];
-            labels.extend(st::OPACITIES.iter().map(|v| format!("{v} %")));
+            labels.extend(st::OPACITIES.iter().map(|v| tf!("{v} %", "{v} %", tr: "%{v}", tw: "{v} %")));
             Some((labels, island_opacity_index(read_opt(ISLAND_OPACITY_FILE))))
         }
         33 => {
@@ -172,14 +181,14 @@ pub(crate) fn run_action(hwnd: HWND, id: u8) -> Option<String> {
             let asked = !bar.is_null() && unsafe { PostMessageW(bar, st::bar_settings_msg(), st::BAR_SETTINGS_WINX, 0) } != 0;
             (!asked).then(|| t!("Панель WinRust не запущена", "The WinRust bar is not running", ja: "WinRust のバーが起動していません", pt: "A barra do WinRust não está em execução", zh: "WinRust 任务栏未运行", cs: "Panel WinRust neběží", es: "La barra de WinRust no está en ejecución", de: "Die WinRust-Leiste läuft nicht", fr: "La barre WinRust n’est pas en cours d’exécution", tr: "WinRust çubuğu çalışmıyor", tw: "WinRust 工作列未執行", ko: "WinRust 표시줄이 실행 중이 아닙니다", uk: "Панель WinRust не запущено", ar: "شريط WinRust لا يعمل", pl: "Pasek WinRust nie jest uruchomiony").into())
         }
-        2 => { open_notepad("topbar-shot.txt", SHOT_TEMPLATE); None }
-        3 => { open_notepad("topbar-hide-tray-icons.txt", HIDE_TRAY_TEMPLATE); None }
+        2 => { open_notepad("topbar-shot.txt", shot_template()); None }
+        3 => { open_notepad("topbar-hide-tray-icons.txt", t!(HIDE_TRAY_TEMPLATE, HIDE_TRAY_TEMPLATE, tr: "# Gizlenecek sistem tepsisi simgeleri, her satıra bir tane: exe adı (steam.exe) veya 32 onaltılık basamaktan oluşan GUID.\r\n# Uygulamak için çubuğu yeniden başlatın.\r\n")); None }
         30..=45 => { super::barmenu_ui::restore((id - 30) as usize); None }
         4 => {
             if let Some(folder) = sys::pick_folder(hwnd) {
                 if let Some(d) = appdata_dir() {
                     let f = d.join("topbar-shot.txt");
-                    let cur = std::fs::read_to_string(&f).unwrap_or_else(|_| SHOT_TEMPLATE.into());
+                    let cur = std::fs::read_to_string(&f).unwrap_or_else(|_| shot_template().into());
                     let _ = std::fs::write(&f, with_kv_line(&cur, "folder", &folder));
                 }
                 return Some(tf!("Папка снимков: {}", "Screenshot folder: {}", ar: "مجلد لقطات الشاشة: {}", zh: "截图文件夹：{}", tw: "截圖資料夾：{}", es: "Carpeta de capturas: {}", ja: "保存先: {}", pt: "Pasta de capturas: {}", uk: "Тека знімків: {}", fr: "Dossier des captures d’écran : {}", de: "Ordner für Bildschirmfotos: {}", tr: "Ekran görüntüsü klasörü: {}", pl: "Folder zrzutów ekranu: {}", folder));
@@ -188,8 +197,9 @@ pub(crate) fn run_action(hwnd: HWND, id: u8) -> Option<String> {
         }
         5 => {
             let mut list = st::themes();
-            let n = (1..).find(|&k| !list.iter().any(|t| t.name == format!("Look {k}"))).unwrap_or(1);
-            list.push(st::Theme::current(&format!("Look {n}")));
+            let name = |n: usize| tf!("Look {}", "Look {}", ar: "المظهر {}", fr: "Apparence {}", de: "Design {}", tr: "Görünüm {}", tw: "Look {}", pl: "Wygląd {}", n);
+            let n = (1..).find(|&n| !list.iter().any(|t| t.name == name(n))).unwrap_or(1);
+            list.push(st::Theme::current(&name(n)));
             st::save_themes(&list);
             Some(tf!("Вид сохранён: Look {}", "Saved look: Look {}", ar: "المظهر المحفوظ: المظهر {}", zh: "已保存外观：Look {}", tw: "已儲存外觀：Look {}", es: "Aspecto guardado: Look {}", ja: "外観を保存しました: Look {}", pt: "Aparência salva: Look {}", uk: "Вигляд збережено: Look {}", fr: "Apparence enregistrée : Apparence {}", de: "Design gespeichert: Design {}", tr: "Görünüm kaydedildi: Görünüm {}", pl: "Zapisano wygląd: Wygląd {}", n))
         }

@@ -54,7 +54,7 @@ fn pause(secs: u64) -> String {
 
 /// How much earlier (or, below 0, later) than the song says the lyrics come.
 fn shift(ms: i64) -> String {
-    let secs = ms.unsigned_abs() as f64 / 1000.0;
+    let secs = winrust_common::numbers::local(winrust_common::lang!(), (ms.unsigned_abs() as f64 / 1000.0).to_string());
     match ms {
         0 => t!("Точно по песне", "As timed", ja: "そのまま", pt: "Como na música", zh: "与歌曲同步", cs: "Podle skladby", es: "Como en la canción", de: "Wie im Lied", fr: "Comme la chanson", tr: "Şarkıyla aynı", tw: "與歌曲同步", ko: "노래에 맞춤", uk: "Точно за піснею", pl: "Zgodnie z utworem").into(),
         1.. => tf!("На {} с раньше", "{} s earlier", ja: "{} 秒早く", pt: "{} s antes", zh: "提前 {} 秒", cs: "O {} s dříve", es: "{} s antes", de: "{} s früher", fr: "{} s plus tôt", tr: "{} sn önce", tw: "提前 {} 秒", ko: "{}초 빠르게", uk: "На {} с раніше", pl: "{} s wcześniej", secs),
@@ -80,7 +80,7 @@ pub fn all(s: &Settings) -> Vec<(&'static str, Vec<Opt>)> {
             ]),
         ]),
         (t!("Текст", "Text", ja: "文字", pt: "Texto", zh: "文字", cs: "Text", es: "Texto", de: "Text", fr: "Texte", tr: "Metin", tw: "文字", ko: "텍스트", uk: "Текст", pl: "Tekst"), vec![
-            choice(t!("Размер", "Size", ja: "サイズ", pt: "Tamanho", zh: "大小", cs: "Velikost", es: "Tamaño", de: "Größe", fr: "Taille", tr: "Boyut", tw: "大小", ko: "크기", uk: "Розмір", pl: "Rozmiar"), "size", false, numbers(&[80, 90, 100, 110, 120, 130], s.size, |n| format!("{n} %"))),
+            choice(t!("Размер", "Size", ja: "サイズ", pt: "Tamanho", zh: "大小", cs: "Velikost", es: "Tamaño", de: "Größe", fr: "Taille", tr: "Boyut", tw: "大小", ko: "크기", uk: "Розмір", pl: "Rozmiar"), "size", false, numbers(&[80, 90, 100, 110, 120, 130], s.size, |n| tf!("{n} %", "{n} %", tr: "%{n}", tw: "{n} %"))),
             choice(t!("Ширина", "Width", ja: "幅", pt: "Largura", zh: "宽度", cs: "Šířka", es: "Ancho", de: "Breite", fr: "Largeur", tr: "Genişlik", tw: "寬度", ko: "너비", uk: "Ширина", pl: "Szerokość"), "width", false, numbers(&[200, 240, 300, 360, 420, 500, 600], s.width, |n| format!("{n} px"))),
             choice(t!("Строки", "Lines", ja: "行数", pt: "Linhas", zh: "行数", cs: "Řádky", es: "Líneas", de: "Zeilen", fr: "Lignes", tr: "Satırlar", tw: "行數", ko: "줄 수", uk: "Рядки", pl: "Wiersze"), "lines", false, vec![
                 pick(t!("Только текущая", "Only the current one", ja: "現在の行のみ", pt: "Só a atual", zh: "仅当前行", cs: "Jen aktuální", es: "Solo la actual", de: "Nur die aktuelle", fr: "Seulement l’actuelle", tr: "Yalnızca geçerli satır", tw: "僅目前這行", ko: "현재 줄만", uk: "Лише поточний", pl: "Tylko bieżący"), "1", s.one),

@@ -180,7 +180,7 @@ pub(in crate::fly::draw) unsafe fn mac_quick(dc: HDC, w: i32, h: i32, hot: &dyn 
         SelectObject(dc, f_glyph);
         crate::status::themes::control(dc, if ac { "\u{E83E}" } else { "\u{E83F}" }, r(QM + 10, h - QM - 36, QM + 38, h - QM), battery_color(pct, ac, SAVER.load(Relaxed), icon_ink()), DT_CENTER);
         SelectObject(dc, f_semi);
-        text(dc, &format!("{pct}%"), r(QM + 44, h - QM - 36, QM + 90, h - QM), pal().text, DT_LEFT);
+        text(dc, &crate::shared::percent(pct), r(QM + 44, h - QM - 36, QM + 90, h - QM), pal().text, DT_LEFT);
     }
     if let Some(gear) = at(Act::Settings("ms-settings:")) {
         wash(dc, gear, if hot(Act::Settings("ms-settings:")) { 0.18 } else { 0.09 }, sc(18));

@@ -18,7 +18,7 @@ fn install_indices<'a>(names: &[&'a str]) -> Result<Vec<usize>, &'a str> {
 }
 
 fn unknown_plugin(n: &str) -> String {
-    tf!("неизвестный плагин: {n}", "unknown plugin: {n}", ar: "مكوّن إضافي غير معروف: {n}", ja: "不明なプラグイン: {n}", pt: "plugin desconhecido: {n}", zh: "未知插件：{n}", es: "plugin desconocido: {n}", de: "unbekanntes Plugin: {n}", fr: "composant inconnu : {n}", tr: "bilinmeyen plugin(sanırım): {n}", tw: "未知的外掛程式：{n}", uk: "невідомий плагін: {n}", pl: "nieznana wtyczka: {n}")
+    tf!("неизвестный плагин: {n}", "unknown plugin: {n}", ar: "مكوّن إضافي غير معروف: {n}", ja: "不明なプラグイン: {n}", pt: "plugin desconhecido: {n}", zh: "未知插件：{n}", es: "plugin desconocido: {n}", de: "unbekanntes Plugin: {n}", fr: "composant inconnu : {n}", tr: "bilinmeyen eklenti: {n}", tw: "未知的外掛程式：{n}", uk: "невідомий плагін: {n}", pl: "nieznana wtyczka: {n}")
 }
 
 fn install_preview(args: Result<preview::PreviewArgs<'_>, preview::PreviewError>) -> i32 {
@@ -169,13 +169,13 @@ pub(crate) fn cli(args: &[String]) -> i32 {
                         say(&note);
                     }
                 }
-                return { say(t!("Ничего не изменено. Повторите с --yes, чтобы установить.", "Nothing changed. Repeat with --yes to install.", ar: "لم يتغير شيء. كرر الأمر مع --yes للتثبيت.", ja: "何も変更していません。--yes を付けてやり直してください。", pt: "Nada foi alterado. Repita com --yes para instalar.", zh: "没有任何更改。请加上 --yes 重新执行以安装。", es: "No se cambió nada. Repite con --yes para instalar.", de: "Nichts geändert. Zum Installieren mit --yes wiederholen.", fr: "Aucune modification. Relancez avec --yes pour installer.", tr: "Hiçbirşey değişikliğe uğramadı Lütfen indirmeyi --yes yazarak tekrar deneyin.", tw: "沒有任何變更。請加上 --yes 重新執行以安裝。", uk: "Нічого не змінено. Повторіть із --yes, щоб встановити.", pl: "Nic nie zmieniono. Powtórz z --yes, aby zainstalować.")); 2 };
+                return { say(t!("Ничего не изменено. Повторите с --yes, чтобы установить.", "Nothing changed. Repeat with --yes to install.", ar: "لم يتغير شيء. كرر الأمر مع --yes للتثبيت.", ja: "何も変更していません。--yes を付けてやり直してください。", pt: "Nada foi alterado. Repita com --yes para instalar.", zh: "没有任何更改。请加上 --yes 重新执行以安装。", es: "No se cambió nada. Repite con --yes para instalar.", de: "Nichts geändert. Zum Installieren mit --yes wiederholen.", fr: "Aucune modification. Relancez avec --yes pour installer.", tr: "Hiçbir şey değiştirilmedi. Yüklemek için --yes ile tekrar deneyin.", tw: "沒有任何變更。請加上 --yes 重新執行以安裝。", uk: "Нічого не змінено. Повторіть із --yes, щоб встановити.", pl: "Nic nie zmieniono. Powtórz z --yes, aby zainstalować.")); 2 };
             }
             // one that fails or is already there does not stop the rest
             let mut failed = false;
             for i in idx {
                 if (PLUGINS[i].installed)() && !(PLUGINS[i].name == "wintools" && wt_sel.is_some()) {
-                    say(&tf!("{} уже установлен", "{} is already installed", ar: "{} مثبّت بالفعل", ja: "{} はインストール済みです", pt: "{} já está instalado", zh: "{} 已经安装", es: "{} ya está instalado", de: "{} ist bereits installiert", fr: "{} est déjà installé", tr: "{} zaten inik aslanım", tw: "{} 已經安裝", uk: "{} уже встановлено", pl: "{} jest już zainstalowany", PLUGINS[i].name));
+                    say(&tf!("{} уже установлен", "{} is already installed", ar: "{} مثبّت بالفعل", ja: "{} はインストール済みです", pt: "{} já está instalado", zh: "{} 已经安装", es: "{} ya está instalado", de: "{} ist bereits installiert", fr: "{} est déjà installé", tr: "{} zaten yüklü", tw: "{} 已經安裝", uk: "{} уже встановлено", pl: "{} jest już zainstalowany", PLUGINS[i].name));
                     continue;
                 }
                 match install_plugin(i) {
@@ -203,8 +203,8 @@ pub(crate) fn cli(args: &[String]) -> i32 {
             return if failed { 1 } else { 0 };
         }
         ["update", n] => match plugin_index(n) {
-            None => return { say(&tf!("неизвестный плагин: {n}", "unknown plugin: {n}", ar: "مكوّن إضافي غير معروف: {n}", ja: "不明なプラグイン: {n}", pt: "plugin desconhecido: {n}", zh: "未知插件：{n}", es: "plugin desconocido: {n}", de: "unbekanntes Plugin: {n}", fr: "composant inconnu : {n}", tr: "bilinmeyen plugin(sanırım): {n}", tw: "未知的外掛程式：{n}", uk: "невідомий плагін: {n}", pl: "nieznana wtyczka: {n}")); 2 },
-            Some(i) if !(PLUGINS[i].installed)() => return { say(&tf!("{n} не установлен (используйте install)", "{n} is not installed (use install)", ar: "{n} غير مثبّت (استخدم install)", ja: "{n} はインストールされていません (install を使用してください)", pt: "{n} não está instalado (use install)", zh: "{n} 未安装（请使用 install）", es: "{n} no está instalado (usa install)", de: "{n} ist nicht installiert (install verwenden)", fr: "{n} n’est pas installé (utilisez install)", tr: "{n} inik değil (indirmeyi kullansana :( )", tw: "{n} 尚未安裝（請使用 install）", uk: "{n} не встановлено (використовуйте install)", pl: "{n} nie jest zainstalowany (użyj install)")); 2 },
+            None => return { say(&tf!("неизвестный плагин: {n}", "unknown plugin: {n}", ar: "مكوّن إضافي غير معروف: {n}", ja: "不明なプラグイン: {n}", pt: "plugin desconhecido: {n}", zh: "未知插件：{n}", es: "plugin desconocido: {n}", de: "unbekanntes Plugin: {n}", fr: "composant inconnu : {n}", tr: "bilinmeyen eklenti: {n}", tw: "未知的外掛程式：{n}", uk: "невідомий плагін: {n}", pl: "nieznana wtyczka: {n}")); 2 },
+            Some(i) if !(PLUGINS[i].installed)() => return { say(&tf!("{n} не установлен (используйте install)", "{n} is not installed (use install)", ar: "{n} غير مثبّت (استخدم install)", ja: "{n} はインストールされていません (install を使用してください)", pt: "{n} não está instalado (use install)", zh: "{n} 未安装（请使用 install）", es: "{n} no está instalado (usa install)", de: "{n} ist nicht installiert (install verwenden)", fr: "{n} n’est pas installé (utilisez install)", tr: "{n} yüklü değil (install kullanın)", tw: "{n} 尚未安裝（請使用 install）", uk: "{n} не встановлено (використовуйте install)", pl: "{n} nie jest zainstalowany (użyj install)")); 2 },
             Some(i) => match update_action(n, PLUGINS[i].group != CLEANUP, yes) {
                 UpdateAction::Confirm => {
                     let warn = if PLUGINS[i].name == "wintools" {
@@ -221,8 +221,8 @@ pub(crate) fn cli(args: &[String]) -> i32 {
             },
         },
         ["uninstall", n] => match plugin_index(n) {
-            None => return { say(&tf!("неизвестный плагин: {n}", "unknown plugin: {n}", ar: "مكوّن إضافي غير معروف: {n}", ja: "不明なプラグイン: {n}", pt: "plugin desconhecido: {n}", zh: "未知插件：{n}", es: "plugin desconocido: {n}", de: "unbekanntes Plugin: {n}", fr: "composant inconnu : {n}", tr: "bilinmeyen plugin(sanırım): {n}", tw: "未知的外掛程式：{n}", uk: "невідомий плагін: {n}", pl: "nieznana wtyczka: {n}")); 2 },
-            Some(i) if !(PLUGINS[i].installed)() && !leftovers(n) => return { say(&tf!("{n} не установлен", "{n} is not installed", ar: "{n} غير مثبّت", ja: "{n} はインストールされていません", pt: "{n} não está instalado", zh: "{n} 未安装", es: "{n} no está instalado", de: "{n} ist nicht installiert", fr: "{n} n’est pas installé", tr: "{n} inik değil", tw: "{n} 尚未安裝", uk: "{n} не встановлено", pl: "{n} nie jest zainstalowany")); 0 },
+            None => return { say(&tf!("неизвестный плагин: {n}", "unknown plugin: {n}", ar: "مكوّن إضافي غير معروف: {n}", ja: "不明なプラグイン: {n}", pt: "plugin desconhecido: {n}", zh: "未知插件：{n}", es: "plugin desconocido: {n}", de: "unbekanntes Plugin: {n}", fr: "composant inconnu : {n}", tr: "bilinmeyen eklenti: {n}", tw: "未知的外掛程式：{n}", uk: "невідомий плагін: {n}", pl: "nieznana wtyczka: {n}")); 2 },
+            Some(i) if !(PLUGINS[i].installed)() && !leftovers(n) => return { say(&tf!("{n} не установлен", "{n} is not installed", ar: "{n} غير مثبّت", ja: "{n} はインストールされていません", pt: "{n} não está instalado", zh: "{n} 未安装", es: "{n} no está instalado", de: "{n} ist nicht installiert", fr: "{n} n’est pas installé", tr: "{n} yüklü değil", tw: "{n} 尚未安裝", uk: "{n} не встановлено", pl: "{n} nie jest zainstalowany")); 0 },
             Some(i) => match linked(PLUGINS[i].name, false).and_then(|(dep, _)| plugin_index(dep)).filter(|&d| (PLUGINS[d].installed)()) {
                 // the window switches the dependent off first; without its bar the replaced Explorer has no taskbar
                 Some(d) => return { say(&tf!("сначала удалите {}: он не работает без {n}", "uninstall {} first: it needs {n}", ar: "ألغِ تثبيت {} أولًا: فهو يحتاج إلى {n}", tr: "önce {} kaldır: {n} buna ihtiyaç duyuyor", tw: "請先解除安裝 {}：它需要 {n}", uk: "спочатку видаліть {}: він не працює без {n}", es: "desinstale {} primero: necesita {n}", de: "Zuerst {} deinstallieren: es benötigt {n}", pl: "najpierw odinstaluj {}: wymaga {n}", PLUGINS[d].name)); 2 },
@@ -288,7 +288,7 @@ pub(crate) fn cli(args: &[String]) -> i32 {
         ["rollback"] if yes => rollback(Settings::Keep),
         ["rollback", "--settings"] if yes => rollback(Settings::Delete),
         ["rollback", "--ask"] if yes => rollback(Settings::Ask), // "Installed apps" of Windows
-        ["rollback"] => return { say(t!("Удаляет все установленные плагины. Повторите с --yes.", "Removes every installed plugin. Repeat with --yes.", ja: "インストール済みのプラグインをすべて削除します。--yes を付けてやり直してください。", pt: "Remove todos os plugins instalados. Repita com --yes.", zh: "会移除所有已安装的插件。请加上 --yes 重新执行。", es: "Quita todos los plugins instalados. Repite con --yes para instalar.", de: "Entfernt jedes installierte Plugin. Mit --yes wiederholen.", fr: "Supprime tous les composants installés. Relancez avec --yes.", tr: "Bütün pluginler yok olacak, emin misiniz? Eminseniz --yes yazın", tw: "將移除所有已安裝的外掛程式。請加上 --yes 重新執行。", uk: "Видаляє всі встановлені плагіни. Повторіть із --yes.", ar: "يزيل كل المكونات الإضافية المثبّتة. كرر الأمر مع --yes.", pl: "Usuwa wszystkie zainstalowane wtyczki. Powtórz z --yes.")); 2 },
+        ["rollback"] => return { say(t!("Удаляет все установленные плагины. Повторите с --yes.", "Removes every installed plugin. Repeat with --yes.", ja: "インストール済みのプラグインをすべて削除します。--yes を付けてやり直してください。", pt: "Remove todos os plugins instalados. Repita com --yes.", zh: "会移除所有已安装的插件。请加上 --yes 重新执行。", es: "Quita todos los plugins instalados. Repite con --yes para instalar.", de: "Entfernt jedes installierte Plugin. Mit --yes wiederholen.", fr: "Supprime tous les composants installés. Relancez avec --yes.", tr: "Yüklü tüm eklentiler kaldırılır. --yes ile tekrar deneyin.", tw: "將移除所有已安裝的外掛程式。請加上 --yes 重新執行。", uk: "Видаляє всі встановлені плагіни. Повторіть із --yes.", ar: "يزيل كل المكونات الإضافية المثبّتة. كرر الأمر مع --yes.", pl: "Usuwa wszystkie zainstalowane wtyczki. Powtórz z --yes.")); 2 },
         _ => return { say(usage); say(preview_usage()); 2 },
     };
     match result {

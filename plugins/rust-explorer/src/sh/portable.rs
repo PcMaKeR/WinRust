@@ -7,6 +7,8 @@ use windows::{core::*, Win32::{Foundation::*, System::Com::*, UI::{Shell::{Commo
 // SHCreateItemFromParsingName on some phones: the storage folder then never opened (#319).
 
 pub const PORTABLE: &str = "Portable devices";
+/// The name shown for `PORTABLE`, which is also the root of the paths.
+pub fn portable_label() -> &'static str { winrust_common::t!(PORTABLE, PORTABLE, tr: "Taşınabilir cihazlar") }
 
 thread_local! {
     pub(super) static ITEMS: RefCell<std::collections::HashMap<PathBuf, IShellItem>> = RefCell::new(std::collections::HashMap::new());

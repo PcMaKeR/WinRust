@@ -6,7 +6,7 @@ use winrust_common::mods::parts::Part;
 /// The widest a built-in pill can get: a percentage is 0..100, so "CPU 100%" needs the room "CPU 9%" gets as well.
 pub(super) fn sample(s: &str) -> &str {
     // only a bare reading: a mod's "CPU 4% · RAM 38%" was measured as "CPU 100%" and cut
-    let reading = |name: &str| s.strip_prefix(name).and_then(|v| v.strip_suffix('%')).is_some_and(|v| v.parse::<u8>().is_ok());
+    let reading = |name: &str| s.strip_prefix(name).and_then(|v| v.strip_suffix('%').or_else(|| v.strip_prefix('%'))).is_some_and(|v| v.parse::<u8>().is_ok());
     if s.contains('\n') {
         "CPU 100%\nRAM 100%" // the compact pill: each of its lines is measured at its own widest
     } else if reading("CPU ") {
@@ -89,6 +89,7 @@ mod tests {
     #[test]
     fn a_mods_longer_text_keeps_its_own_width() {
         assert_eq!(sample("CPU 4%"), "CPU 100%");
+        assert_eq!(sample("CPU %4"), "CPU 100%"); // Turkish
         assert_eq!(sample("CPU 4% · RAM 38%"), "CPU 4% · RAM 38%");
         assert_eq!(sample("RAM 90% !"), "RAM 90% !");
         assert_eq!(sample("VRAM 7%"), "VRAM 100%");

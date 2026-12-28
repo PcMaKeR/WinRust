@@ -56,7 +56,7 @@ pub(crate) fn meter_width() -> i32 {
 }
 
 pub(crate) fn cpu_tip() -> String {
-    format!("CPU {}%", LOAD.lock().unwrap()[HISTORY - 1])
+    format!("CPU {}", shared::percent(LOAD.lock().unwrap()[HISTORY - 1]))
 }
 
 // Six one-second samples, newest at the right. A faint full-height track shows the scale.
@@ -105,12 +105,12 @@ fn own() -> (Vec<String>, bool) {
         if crate::opt(Opt::CpuWidget) == 2 {
             changed = record(&mut LOAD.lock().unwrap(), pct);
         } else {
-            cpu = Some(format!("CPU {pct}%"));
+            cpu = Some(format!("CPU {}", shared::percent(pct)));
         }
     }
     let mut ram: Option<String> = None;
     if crate::opt(Opt::MemWidget) != 0 {
-        ram = Some(format!("RAM {}%", mem_load()));
+        ram = Some(format!("RAM {}", shared::percent(mem_load())));
     }
     // compact (the default off): CPU and RAM share one pill, CPU over RAM, instead of two pills of the row
     match (cpu, ram) {
@@ -121,10 +121,10 @@ fn own() -> (Vec<String>, bool) {
         }
     }
     if crate::opt(Opt::GpuWidget) != 0 {
-        v.push(format!("GPU {}%", gpu_load()));
+        v.push(format!("GPU {}", shared::percent(gpu_load())));
     }
     if crate::opt(Opt::VramWidget) != 0 {
-        v.push(format!("VRAM {}%", vram_load()));
+        v.push(format!("VRAM {}", shared::percent(vram_load())));
     }
     let net_mode = crate::opt(Opt::NetWidget);
     static LAST_NET: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

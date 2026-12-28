@@ -198,7 +198,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     // Single clean progress bar matching WinRust Setup (label left, lime percentage right, 1 bar below)
     if prog_active {
         draw_txt(mem, &prog_label, [24.0, 286.0, UW_W - 84.0, 306.0], 12.0, 400, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-        draw_txt(mem, &format!("{prog_pct}%"), [UW_W - 80.0, 286.0, UW_W - 24.0, 306.0], 12.0, 600, ACCENT, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+        draw_txt(mem, &tf!("{prog_pct}%", "{prog_pct}%", tr: "%{prog_pct}", tw: "{prog_pct}%"), [UW_W - 80.0, 286.0, UW_W - 24.0, 306.0], 12.0, 600, ACCENT, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
         let bar_l = 24.0;
         let bar_r = UW_W - 24.0;
         let bar_t = 310.0;
@@ -273,7 +273,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
         let sb_rect = btn_restart_sel();
         let sel_bg = if !can_sel { rgb(48, 48, 48) } else if hover == Some(ID_RESTART_SEL) { lerp(PANEL, TEXT, 0.08) } else { PANEL };
         round_box(g, sb_rect, 6.0, sel_bg, if can_sel { WARN_AMBER } else { BORDER });
-        let sel_txt = tf!("Перезапустить ({sel_count})", "Restart selected ({sel_count})", ar: "إعادة تشغيل المحددة ({sel_count})", ja: "選択を再起動 ({sel_count})", pt: "Reiniciar ({sel_count})", zh: "重启所选 ({sel_count})", es: "Reiniciar ({sel_count})", de: "Auswahl neu starten ({sel_count})", fr: "Redémarrer ({sel_count})", tr: "Seçileni ({sel_count})", tw: "重新啟動所選 ({sel_count})", ko: "선택 다시 시작 ({sel_count})", uk: "Перезапустити ({sel_count})", pl: "Uruchom ponownie wybrane ({sel_count})");
+        let sel_txt = tf!("Перезапустить ({sel_count})", "Restart selected ({sel_count})", ar: "إعادة تشغيل المحددة ({sel_count})", ja: "選択を再起動 ({sel_count})", pt: "Reiniciar ({sel_count})", zh: "重启所选 ({sel_count})", es: "Reiniciar ({sel_count})", de: "Auswahl neu starten ({sel_count})", fr: "Redémarrer ({sel_count})", tr: "Yeniden başlat ({sel_count})", tw: "重新啟動所選 ({sel_count})", ko: "선택 다시 시작 ({sel_count})", uk: "Перезапустити ({sel_count})", pl: "Uruchom ponownie wybrane ({sel_count})");
         draw_txt(mem, &sel_txt, sb_rect, 12.0, 600, if can_sel { WARN_AMBER } else { DIM }, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
 
         let can_all = !busy;

@@ -67,12 +67,12 @@ pub(super) fn item<'a>(d: &'a Data, dark: bool, full: bool) -> PerfItem<'a> {
             .take(if full { usize::MAX } else { 1 })
             .map(|(i, q)| {
                 let (color, tag) = core_style(kinds.and_then(|ks| ks.get(i).copied()), dark);
-                with_kernel(GraphSpec { label: util.into(), right: "100%".into(), series: vec![(q, color)], shade: None, ymax: 100.0, tag }, s.core_kernel.get(i), color)
+                with_kernel(GraphSpec { label: util.into(), right: percent(100), series: vec![(q, color)], shade: None, ymax: 100.0, tag }, s.core_kernel.get(i), color)
             })
             .collect()
     } else {
         // узлы NUMA показываем как общую загрузку, пока узел в системе один
-        vec![with_kernel(GraphSpec { label: util.into(), right: "100%".into(), series: vec![(&s.cpu, base_col)], shade: None, ymax: 100.0, tag: None }, Some(&s.kernel), base_col)]
+        vec![with_kernel(GraphSpec { label: util.into(), right: percent(100), series: vec![(&s.cpu, base_col)], shade: None, ymax: 100.0, tag: None }, Some(&s.kernel), base_col)]
     };
     let legend = if logical_cpu && full {
         kinds.map(|ks| core_legend(&ks[..ks.len().min(s.cores.len())], dark)).unwrap_or_default()
@@ -90,7 +90,7 @@ pub(super) fn item<'a>(d: &'a Data, dark: bool, full: bool) -> PerfItem<'a> {
         big_title: title.into(),
         device: d.cpu_brand.clone(),
         stats: if !full { vec![] } else { vec![
-            (t!("Использование", "Utilization", ja: "使用率", pt: "Utilização", zh: "利用率", es: "Uso", de: "Auslastung", fr: "Utilisation", tr: "Kullanım", tw: "使用率", uk: "Використання", pl: "Użycie").into(), format!("{:.0}%", last(&s.cpu))),
+            (t!("Использование", "Utilization", ja: "使用率", pt: "Utilização", zh: "利用率", es: "Uso", de: "Auslastung", fr: "Utilisation", tr: "Kullanım", tw: "使用率", uk: "Використання", pl: "Użycie").into(), percent(last(&s.cpu))),
             (t!("Скорость", "Speed", ja: "速度", pt: "Velocidade", zh: "速度", es: "Velocidad", de: "Geschwindigkeit", fr: "Vitesse", tr: "Hız", tw: "速度", uk: "Швидкість", pl: "Szybkość").into(), tf!("{} ГГц", "{} GHz", ja: "{} GHz", pt: "{} GHz", zh: "{} GHz", es: "{} GHz", de: "{} GHz", tw: "{} GHz", uk: "{} ГГц", pl: "{} GHz", dec(speed as f64, 2))),
             (t!("Процессы", "Processes", ja: "プロセス", pt: "Processos", zh: "进程", es: "Procesos", de: "Prozesse", fr: "Processus", tr: "İşlemler", tw: "處理程序", uk: "Процеси", pl: "Procesy").into(), m.processes.to_string()),
             (t!("Потоки", "Threads", ja: "スレッド", pt: "Threads", zh: "线程", es: "Subprocesos", de: "Threads", tr: "İş parçacıkları", tw: "執行緒", uk: "Потоки", pl: "Wątki").into(), m.threads.to_string()),

@@ -91,7 +91,8 @@ impl Menu {
                         if items.is_empty() { menu::item_off(m, 0, "\u{E8B5}", title); continue; }
                         let sub = CreatePopupMenu();
                         for p in items {
-                            let label = format!("{}   ({})", p.date, p.count);
+                            let d = &p.date; // YYYY-MM-DD HH:MM:SS
+                            let label = tf!("{}-{}-{}{}   ({})", "{}-{}-{}{}   ({})", tr: "{2}.{1}.{0}{3}   ({4})", tw: "{}-{}-{}{}   ({})", &d[..4], &d[5..7], &d[8..10], &d[10..], p.count);
                             menu::item(sub, FIRST as usize + self.choices.len(), "\u{E8B5}", &label, false);
                             self.choices.push(p);
                         }

@@ -8,7 +8,7 @@ pub(super) unsafe fn position_rows() -> Vec<Row> {
     let icons: Vec<_> = [50u8, 60, 70, 80, 90, 100].into_iter().map(|v| (v, pct(v))).collect();
     let mut app_icons = vec![(0u32, t!("Авто", "Auto", ar: "تلقائي", ja: "自動", pt: "Auto", zh: "自动", es: "Automático", tw: "自動", uk: "Авто", fr: "Auto", de: "Auto", tr: "Otomatik", pl: "Auto").to_string())];
     app_icons.extend(crate::APP_ICON_SIZES.iter().map(|&v| (v, format!("{v} px"))));
-    let system_icons: Vec<_> = crate::status::themes::NAMES.iter().enumerate().map(|(i, s)| (i as u32, s.to_string())).collect();
+    let system_icons: Vec<_> = crate::status::themes::NAMES.iter().enumerate().map(|(i, s)| (i as u32, i18n::tables::text(lang!(), s).unwrap_or(s).to_string())).collect();
     let mut nav_icons = app_icons.clone();
     nav_icons[0].1 = t!("Как у значков", "Use Icons", ar: "استخدام الأيقونات", ja: "連動", pt: "Seguir ícones", zh: "跟随原设置", es: "Usar iconos", de: "Wie Symbole", fr: "Selon les icônes", tr: "Simgeler gibi", tw: "跟隨原設定", ko: "아이콘 기준", uk: "Як у значків", pl: "Jak ikony").to_string();
     let nav = crate::opt(Opt::NavigationIconPx);
@@ -51,7 +51,7 @@ pub(super) unsafe fn position_rows() -> Vec<Row> {
     if st::autohide() {
         // 1 ms is "immediately" (0 in the file still means unset: the 2 s default); listed first
         let mut delays: Vec<(u32, String)> = vec![(1, t!("Сразу", "Immediately", ar: "فورًا", ja: "すぐに", pt: "Imediatamente", zh: "立即", es: "Inmediatamente", de: "Sofort", fr: "Immédiatement", tr: "Hemen", tw: "立即", ko: "즉시", pl: "Od razu").to_string())];
-        delays.extend([500u32, 1000, 2000, 5000].into_iter().map(|ms| (ms, tf!("{} с", "{} s", ar: "{} ثانية", ja: "{} 秒", pt: "{} s", zh: "{} 秒", cs: "{} s", es: "{} s", de: "{} s", fr: "{} s", tr: "{} sn", tw: "{} 秒", ko: "{}초", uk: "{} с", pl: "{} s", ms as f32 / 1000.0))));
+        delays.extend([500u32, 1000, 2000, 5000].into_iter().map(|ms| (ms, i18n::numbers::local(lang!(), tf!("{} с", "{} s", ar: "{} ثانية", ja: "{} 秒", pt: "{} s", zh: "{} 秒", cs: "{} s", es: "{} s", de: "{} s", fr: "{} s", tr: "{} sn", tw: "{} 秒", ko: "{}초", uk: "{} с", pl: "{} s", ms as f32 / 1000.0)))));
         rows.push(choice(t!("Прятать, если включено, через", "When hiding is on, hide after", ar: "عند تشغيل الإخفاء، الإخفاء بعد", ja: "自動的に隠すまでの時間", pt: "Com ocultação ativa, esconder após", zh: "启用隐藏时，延迟", es: "Con la ocultación activa, ocultar tras", de: "Wenn Ausblenden aktiv ist, ausblenden nach", fr: "Délai avant masquage automatique", tr: "Gizleme açıkken şu süre sonra gizle", tw: "啟用自動隱藏時，延遲隱藏", ko: "자동 숨김 대기 시간", uk: "Ховати, якщо ввімкнено, через", cs: "Při zapnutém skrývání skrýt po", pl: "Przy włączonym ukrywaniu ukryj po"), &delays, match crate::opt(Opt::HideDelay) { 0 => 2000, v => v }, |ms| {
             crate::set_opt(Opt::HideDelay, if ms == 2000 { 0 } else { ms }); relook(true);
         }));

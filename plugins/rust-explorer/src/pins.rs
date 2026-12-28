@@ -81,7 +81,7 @@ fn decode(text: &str, folders: &[KnownFolder]) -> io::Result<Vec<PathBuf>> {
         lines.next();
         Vec::new()
     } else if lines.peek().is_some_and(|line| line.starts_with("# WinRust Quick access")) {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "Unsupported Quick access file version"));
+        return Err(io::Error::new(io::ErrorKind::InvalidData, t!("Unsupported Quick access file version", "Unsupported Quick access file version", tr: "Hızlı erişim dosyasının sürümü desteklenmiyor", tw: "不支援此快速存取檔案的版本")));
     } else {
         defaults(folders)
     };

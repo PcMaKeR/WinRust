@@ -177,7 +177,7 @@ fn size_label(len: u64) -> String {
     } else if len < 1024 * 1024 {
         format!("{} KB", len / 1024)
     } else {
-        format!("{:.1} MB", len as f64 / (1024.0 * 1024.0))
+        i18n::numbers::local(lang!(), format!("{:.1} MB", len as f64 / (1024.0 * 1024.0)))
     }
 }
 

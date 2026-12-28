@@ -141,7 +141,7 @@ unsafe fn paint_into(dc: HDC, rc: RECT) {
     };
     SetBkMode(dc, TRANSPARENT as i32);
     ui::text(dc, &title, RECT { left: pad, top, right: rc.right - pad - ui::sc(84), bottom: top + ui::sc(28) }, p.text, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-    let pct_txt = format!("{}%", snap.pct);
+    let pct_txt = tf!("{}%", "{}%", tr: "%{}", tw: "{}%", snap.pct);
     ui::text(dc, &pct_txt, RECT { left: rc.right - pad - ui::sc(120), top, right: rc.right - pad, bottom: top + ui::sc(28) }, p.accent, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
     SelectObject(dc, ofh);
     DeleteObject(f_head as _);

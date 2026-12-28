@@ -267,6 +267,8 @@ command "Hello from my mod" {
 
 // expand ";mail" { "me@example.com" }   // needs: keyboard
 "#;
+/// The same mod with its texts in Turkish.
+pub const TEMPLATE_TR: &str = include_str!("script/template_tr.rhai");
 
 
 #[cfg(test)]
@@ -747,8 +749,11 @@ command "valid" {
 
     #[test]
     fn template_loads() {
-        let s = check(TEMPLATE).unwrap();
-        assert_eq!((s.hotkeys.len(), s.commands.len()), (1, 1));
+        for t in [TEMPLATE, TEMPLATE_TR] {
+            let s = check(t).unwrap();
+            assert_eq!((s.hotkeys.len(), s.commands.len()), (1, 1));
+        }
+        assert_eq!(header(TEMPLATE_TR, "name"), Some("Modum"));
         assert_eq!(header(TEMPLATE, "name"), Some("My mod"));
         assert_eq!(header("\u{FEFF}// name: X", "name"), Some("X"), "a BOM");
         assert!(check("\u{FEFF}// name: X\ncommand \"a\" { 1 }").is_ok());

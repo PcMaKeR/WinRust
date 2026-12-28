@@ -174,8 +174,8 @@ pub(crate) unsafe fn status() -> (Status, [i32; 4]) {
     } else {
         [0, em, em / 8, em * 3 / 4]
     };
-    let pw = (pct >= 0).then(|| if shown[3] { text_size(dc, f_small, &format!("{pct}%")).0 } else { 0 });
-    let dev_ws: Vec<i32> = devs.iter().take(MAX_DEVS).map(|d| text_size(dc, f_small, &format!("{}%", d.pct)).0).collect();
+    let pw = (pct >= 0).then(|| if shown[3] { text_size(dc, f_small, &crate::shared::percent(pct)).0 } else { 0 });
+    let dev_ws: Vec<i32> = devs.iter().take(MAX_DEVS).map(|d| text_size(dc, f_small, &crate::shared::percent(d.pct)).0).collect();
     SelectObject(dc, old);
     DeleteDC(dc);
     let st = status_layout_devs(u, if shown[2] { ink[1] } else { 0 }, pw, &dev_ws, [shown[0], shown[1]]);

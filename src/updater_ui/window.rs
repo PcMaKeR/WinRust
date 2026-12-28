@@ -122,6 +122,10 @@ fn localize_saved_note(note: &str) -> String {
         t!("Установлена последняя версия", "Everything is up to date", ar: "كل شيء محدّث", ja: "最新バージョンです", pt: "Tudo atualizado", zh: "已是最新版本", es: "Todo está actualizado", de: "Alles auf dem neuesten Stand", fr: "Tout est à jour", tr: "Her şey güncel", tw: "已是最新版本", ko: "최신 버전입니다", uk: "Усе оновлено до останньої версії", pl: "Wszystko jest aktualne").into()
     } else if let Some(v) = note.strip_prefix("Update available: ") {
         tf!("Доступно обновление: {v}", "Update available: {v}", ar: "يتوفر تحديث: {v}", ja: "利用可能な更新: {v}", pt: "Atualização disponível: {v}", zh: "有可用更新：{v}", es: "Actualización disponible: {v}", de: "Update verfügbar: {v}", fr: "Mise à jour disponible : {v}", tr: "Güncelleme mevcut: {v}", tw: "有可用更新：{v}", ko: "업데이트 가능: {v}", uk: "Доступне оновлення: {v}", pl: "Dostępna aktualizacja: {v}")
+    } else if let Some(sha) = note.strip_prefix("Commit ").and_then(|n| n.strip_suffix(" available")) {
+        notify_ui::notify_title(&i18n::install::UpdateNotice::DevAvailable(sha.into())) // update/dev_channel.rs saves its notes in English
+    } else if note.starts_with("Plugin refresh pending") {
+        notify_ui::notify_title(&i18n::install::UpdateNotice::DevRefreshPending(note.strip_prefix("Plugin refresh pending for Commit ").map(Into::into)))
     } else {
         note.to_string()
     }
@@ -242,6 +246,23 @@ pub(crate) fn run(#[cfg_attr(not(debug_assertions), allow(unused_variables))] de
         while winrust_common::msg::next(&mut m) {
             TranslateMessage(&m);
             DispatchMessageW(&m);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::localize_saved_note;
+
+    #[test]
+    fn saved_developer_notes_are_translated() {
+        for (saved, shown) in [
+            ("Commit 1a2b3c4 available", "Доступна dev-сборка Commit 1a2b3c4"),
+            ("Plugin refresh pending for Commit 1a2b3c4", "Обновление плагинов для Commit 1a2b3c4 не завершено"),
+            ("Plugin refresh pending", "Обновление плагинов WinRust не завершено"),
+            ("HTTP 500", "HTTP 500"),
+        ] {
+            assert_eq!(localize_saved_note(saved), shown);
         }
     }
 }

@@ -102,7 +102,7 @@ pub(super) unsafe fn paint_buttons(dc: HDC, ink: &mut Ink, b: RECT, t: &Theme, p
         for (cr, g, col) in pwr { ink.icon(10.0, g, cr, col, DT_CENTER); }
         for (wr, kind) in wids {
             match kind {
-                0 => ink.body(9.5, "Net", wr, t.fg, DT_CENTER),
+                0 => ink.body(9.5, t!("Net", "Net", tr: "Ağ", tw: "Net"), wr, t.fg, DT_CENTER),
                 1 => ink.body(9.5, "GPU", wr, t.fg, DT_CENTER),
                 6 => ink.body(9.5, "VRAM", wr, t.fg, DT_CENTER),
                 2 => ink.body(9.5, "RAM", wr, t.fg, DT_CENTER),

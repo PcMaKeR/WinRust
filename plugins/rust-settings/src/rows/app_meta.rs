@@ -4,7 +4,7 @@
 pub(super) fn size_text(kb: u32) -> String {
     const MB: u32 = 1024;
     const GB: u32 = MB * 1024;
-    if kb == 0 { String::new() } else if kb < MB { format!("{kb} KB") } else if kb < GB { format!("{:.1} MB", kb as f64 / MB as f64) } else { format!("{:.2} GB", kb as f64 / GB as f64) }
+    winrust_common::numbers::local(lang!(), if kb == 0 { String::new() } else if kb < MB { format!("{kb} KB") } else if kb < GB { format!("{:.1} MB", kb as f64 / MB as f64) } else { format!("{:.2} GB", kb as f64 / GB as f64) })
 }
 
 /// The registered date as `YYYY-MM-DD`, for the row and for sorting. Windows asks for `YYYYMMDD`, some installers write the
@@ -23,7 +23,9 @@ pub(super) fn date_text(raw: &str) -> String {
 
 /// The parts of one program's row value that it registered; unknown parts stay out.
 pub(super) fn info_text(version: &str, kb: u32, date: &str) -> String {
-    [version.to_string(), size_text(kb), date_text(date)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
+    let mut day = date_text(date);
+    if lang!() == winrust_common::Lang::Tr && !day.is_empty() { day = format!("{}.{}.{}", &day[8..], &day[5..7], &day[..4]); }
+    [version.to_string(), size_text(kb), day].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
 #[cfg(test)]

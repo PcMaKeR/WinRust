@@ -20,13 +20,19 @@ pub(super) fn clear_wr_check() {
     *WR_CHECK.lock().unwrap() = None;
 }
 
-fn localize_saved_note(note: &str) -> String {
+pub(super) fn localize_saved_note(note: &str) -> String {
     if note.is_empty() {
         String::new()
     } else if winrust_common::install::is_up_to_date(note) {
         t!("Установлена последняя версия", "Up to date", ar: "محدّث", ja: "最新です", pt: "Atualizado", zh: "已是最新", es: "Al día", de: "Aktuell", fr: "À jour", tr: "Güncel", tw: "已是最新", ko: "최신 상태입니다", uk: "Встановлено останню версію", pl: "Aktualne").into()
     } else if let Some(v) = note.strip_prefix("Update available: ") {
         tf!("Доступно обновление: {v}", "Update available: {v}", ar: "يتوفر تحديث: {v}", ja: "利用可能な更新: {v}", pt: "Atualização disponível: {v}", zh: "有可用更新：{v}", es: "Actualización disponible: {v}", de: "Update verfügbar: {v}", fr: "Mise à jour disponible : {v}", tr: "Güncelleme mevcut: {v}", tw: "有可用更新：{v}", ko: "업데이트 가능: {v}", uk: "Доступне оновлення: {v}", pl: "Dostępna aktualizacja: {v}")
+    } else if let Some(short) = note.strip_prefix("Commit ").and_then(|n| n.strip_suffix(" available")) {
+        super::winrust_channel::available_note(short)
+    } else if note.starts_with("Plugin refresh pending") {
+        super::winrust_channel_io::pending_note()
+    } else if let Some(v) = note.strip_prefix("Waiting for Stable newer than ") {
+        tf!("Ожидание следующего стабильного выпуска после {v}", "Waiting for Stable newer than {v}", ar: "بانتظار الإصدار المستقر التالي بعد {v}", ja: "{v} の次の安定版リリースを待機中", pt: "Aguardando próxima versão Estável após {v}", zh: "正在等待 {v} 之后的下一个稳定版", cs: "Čekání na další vydání Stable po {v}", es: "Esperando la próxima versión Estable tras {v}", de: "Warten auf nächstes Stable-Release nach {v}", fr: "En attente de la prochaine version Stable après {v}", tr: "{v} sürümünden yeni bir Kararlı sürüm bekleniyor", tw: "將等待 {v} 之後的下一個穩定版發行", ko: "{v} 이후 다음 안정판 릴리스 대기 중", uk: "Очікування наступного стабільного випуску після {v}", pl: "Oczekiwanie na kolejne wydanie Stable po {v}")
     } else {
         note.to_string()
     }
@@ -156,7 +162,7 @@ pub(crate) fn winrust_update_rows() -> Vec<Row> {
         if pending && (dev_st.note.is_empty() || winrust_common::install::is_up_to_date(&dev_st.note)) {
             super::winrust_channel_io::pending_note()
         } else if !dev_st.note.is_empty() {
-            dev_st.note.clone()
+            localize_saved_note(&dev_st.note)
         } else {
             t!("Не проверялось", "Not checked yet", ar: "لم يُتحقق بعد", ja: "まだ確認されていません", pt: "Ainda não verificado", zh: "尚未检查", cs: "Zatím nekontrolováno", es: "Aún no comprobado", de: "Noch nicht geprüft", fr: "Pas encore vérifié", tr: "Henüz denetlenmedi", tw: "尚未檢查", ko: "아직 확인하지 않음", uk: "Ще не перевірялося", pl: "Jeszcze nie sprawdzono").into()
         }
@@ -285,6 +291,20 @@ pub(crate) fn set_winrust_notify_only(on: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_developer_notes_are_translated() {
+        let pending = super::super::winrust_channel_io::pending_note();
+        for (saved, shown) in [
+            ("Commit 1a2b3c4 available", "Доступна сборка: Commit 1a2b3c4"),
+            ("Plugin refresh pending", pending.as_str()),
+            ("Plugin refresh pending for Commit 1a2b3c4", pending.as_str()),
+            ("Waiting for Stable newer than v0.9.0", "Ожидание следующего стабильного выпуска после v0.9.0"),
+            ("HTTP 500", "HTTP 500"),
+        ] {
+            assert_eq!(localize_saved_note(saved), shown);
+        }
+    }
 
     #[test]
     fn filter_latest_version_accepts_only_valid_newer_or_unknown_cur() {

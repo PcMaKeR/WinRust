@@ -21,7 +21,7 @@ pub(super) fn os_name(product: &str, build: u32) -> String {
 }
 
 pub(super) fn gb(bytes: u64) -> String {
-    format!("{:.1} GB", bytes as f64 / (1u64 << 30) as f64)
+    winrust_common::numbers::local(lang!(), format!("{:.1} GB", bytes as f64 / (1u64 << 30) as f64))
 }
 
 /// The page a name or an ms-settings: address points at; the first page when nothing matches or the page is hidden.
@@ -88,7 +88,7 @@ pub(super) fn primary_text() -> String {
 }
 
 pub(super) fn scale_text() -> String {
-    display::scale().map_or("?".into(), |p| format!("{p}%"))
+    display::scale().map_or("?".into(), percent_label)
 }
 
 /// The HDR switch: None (drawn disabled) when the display cannot do HDR.
@@ -144,9 +144,14 @@ pub(super) fn night_labels() -> Vec<String> {
         .collect()
 }
 
+/// "40%", in Turkish "%40".
+pub(super) fn percent_label(v: impl std::fmt::Display) -> String {
+    tf!("{v}%", "{v}%", tr: "%{v}", tw: "{v}%")
+}
+
 /// "72%", a dash when there is no value.
 pub(super) fn percent_text(v: Option<f32>) -> String {
-    v.map_or("—".into(), |v| format!("{}%", (v * 100.0).round() as u32))
+    v.map_or("—".into(), |v| percent_label((v * 100.0).round() as u32))
 }
 
 pub(super) fn brightness_text() -> &'static str {

@@ -106,7 +106,7 @@ pub fn visible(list: &[(Entry, bool)], filter: &str, tab: u8, installed: impl Fn
     let mut v: Vec<usize> = (0..list.len())
         .filter(|&i| {
             let (e, ok) = &list[i];
-            let hit = f.is_empty() || [&e.name, &e.desc, &e.author].iter().any(|s| s.to_lowercase().contains(&f));
+            let hit = f.is_empty() || [&e.name, &e.desc, &e.author].iter().any(|s| s.to_lowercase().contains(&f) || catalog_text(s).to_lowercase().contains(&f));
             hit && match tab {
                 1 => *ok,
                 2 => installed(&e.file),
@@ -220,7 +220,7 @@ unsafe fn new_mod() {
     let Some(d) = mods::dir() else { return };
     let p = (1..100).map(|i| d.join(if i == 1 { "my-mod.rhai".to_string() } else { format!("my-mod-{i}.rhai") })).find(|p| !p.exists());
     if let Some(p) = p {
-        edit(&p, script::TEMPLATE);
+        edit(&p, t!(script::TEMPLATE, script::TEMPLATE, tr: script::TEMPLATE_TR));
     }
 }
 

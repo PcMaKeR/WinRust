@@ -56,7 +56,7 @@ pub(super) fn alert_scale() -> f32 {
 }
 
 pub(crate) unsafe fn preview_size(value: u32) {
-    let sample = format!("{}%", alert_percent(value));
+    let sample = crate::shared::percent(alert_percent(value));
     ST.with_borrow_mut(|s| s.flash(G_BELL, sample, -1, 1800));
     update();
 }

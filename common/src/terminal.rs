@@ -1,7 +1,7 @@
 //! Windows Terminal in the WinRust look: a JSON fragment (a "WinRust" profile and a colour scheme for it, cmd and
 //! Windows PowerShell) under %LOCALAPPDATA%, so the user's settings.json is never touched.
 //! cmd greets with `fetch` (the logo beside a system summary) through its AutoRun value, however it was opened.
-use crate::style::{self, Pal};
+use crate::{style::{self, Pal}, t, tf};
 use std::{io, path::PathBuf};
 
 const CMD: &str = "{0caa0dad-35be-5f56-a8ff-afceeeaa6101}";
@@ -177,13 +177,13 @@ fn info() -> Vec<(String, String)> {
     let dots: String = (40..48).map(|c| format!("\x1b[{c}m   ")).collect::<String>() + "\x1b[0m";
     let mut rows = vec![(title, String::new()), (rule, String::new())];
     rows.extend([
-        ("OS", os),
-        ("Kernel", format!("NT build {build}")),
-        ("Uptime", format!("{}d {}h {}m", up / 1440, up / 60 % 24, up % 60)),
-        ("Shell", "cmd".into()),
-        ("WM", format!("WinRust ({})", style::bar_style().title())),
+        (t!("OS", "OS", tr: "İşletim sistemi", tw: "作業系統"), os),
+        (t!("Kernel", "Kernel", tr: "Çekirdek", tw: "核心"), tf!("NT build {build}", "NT build {build}", tr: "NT derlemesi {build}", tw: "NT 建置 {build}")),
+        (t!("Uptime", "Uptime", tr: "Çalışma süresi", tw: "運作時間"), tf!("{}d {}h {}m", "{}d {}h {}m", tr: "{} gün {} sa {} dk", tw: "{} 天 {} 小時 {} 分", up / 1440, up / 60 % 24, up % 60)),
+        (t!("Shell", "Shell", tr: "Kabuk", tw: "殼層"), "cmd".into()),
+        (t!("WM", "WM", tr: "Pencere yöneticisi", tw: "視窗管理員"), format!("WinRust ({})", style::bar_style().title())),
         ("CPU", get(r"HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString").trim().into()),
-        ("Memory", format!("{:.1} GiB / {:.1} GiB ({}%)", gib(m.ullTotalPhys - m.ullAvailPhys), gib(m.ullTotalPhys), m.dwMemoryLoad)),
+        (t!("Memory", "Memory", tr: "Bellek", tw: "記憶體"), crate::numbers::local(crate::lang!(), tf!("{:.1} GiB / {:.1} GiB ({}%)", "{:.1} GiB / {:.1} GiB ({}%)", tr: "{:.1} GiB / {:.1} GiB (%{})", tw: "{:.1} GiB / {:.1} GiB ({}%)", gib(m.ullTotalPhys - m.ullAvailPhys), gib(m.ullTotalPhys), m.dwMemoryLoad))),
     ].map(|(label, value)| (label.to_string(), value)));
     rows.extend([(String::new(), String::new()), (dots, String::new())]);
     rows

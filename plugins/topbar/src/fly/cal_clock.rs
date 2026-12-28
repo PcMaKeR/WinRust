@@ -100,7 +100,7 @@ pub(super) fn format_clock_hms(hour: u16, minute: u16, second: u16, mode: ClockM
     match mode {
         ClockMode::H12 => {
             let h12 = match h % 12 { 0 => 12, v => v };
-            let suffix = if h < 12 { "AM" } else { "PM" };
+            let suffix = if h < 12 { t!("AM", "AM", tr: "ÖÖ", tw: "AM") } else { t!("PM", "PM", tr: "ÖS", tw: "PM") };
             format!("{h12}:{m:02}:{s:02} {suffix}")
         }
         ClockMode::H24 | ClockMode::System => format!("{h:02}:{m:02}:{s:02}"),

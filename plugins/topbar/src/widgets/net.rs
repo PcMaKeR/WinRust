@@ -22,7 +22,7 @@ impl NetUnit {
 /// Format a transfer rate (bytes/sec) in the chosen unit, keeping width bounded for `sample`.
 pub(super) fn format_rate(bytes: u64, unit: NetUnit) -> String {
     let b = bytes as f64;
-    match unit {
+    winrust_common::numbers::local(lang!(), match unit {
         NetUnit::Auto => {
             if bytes < 1000 { format!("{bytes}B") }
             else if b < 1000.0 * 1024.0 { format!("{:.0}K", b / 1024.0) }
@@ -39,7 +39,7 @@ pub(super) fn format_rate(bytes: u64, unit: NetUnit) -> String {
             if mbps < 9.95 { format!("{mbps:.1}Mb/s") }
             else { format!("{:.0}Mb/s", mbps.min(9999.0)) }
         }
-    }
+    })
 }
 
 pub(super) type Octets = (std::time::Instant, u64, u64); // when, bytes in, bytes out
@@ -115,9 +115,9 @@ pub(crate) fn island_stats() -> String {
     }
     let (cpu, net, mem) = (cpu_times(), rates(&mut NET.lock().unwrap(), net_octets()), mem_load());
     // a rate needs two readings
-    let load = last.as_ref().map_or("–".into(), |l| format!("{}%", busy(l.1, cpu)));
+    let load = last.as_ref().map_or("–".into(), |l| crate::shared::percent(busy(l.1, cpu)));
     let (down, up) = net.map_or(("–".into(), "–".into()), |(d, u)| (format_rate(d, unit), format_rate(u, unit)));
-    let text = format!("CPU {load}   RAM {mem}%   ↓{down} ↑{up}");
+    let text = format!("CPU {load}   RAM {}   ↓{down} ↑{up}", crate::shared::percent(mem));
     *last = Some((now, cpu, unit, text.clone()));
     text
 }

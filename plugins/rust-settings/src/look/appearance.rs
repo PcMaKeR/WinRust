@@ -36,7 +36,7 @@ fn theme_name() -> String {
 }
 
 fn percent(v: impl std::fmt::Display) -> String {
-    if atmos::current().is_some() { format!("{v} %") } else { "—".into() }
+    if atmos::current().is_some() { tf!("{v} %", "{v} %", tr: "%{v}", tw: "{v} %") } else { "—".into() }
 }
 
 impl Appearance {
@@ -54,8 +54,8 @@ impl Appearance {
                 let labels = std::iter::once(original()).chain(NAMES).map(String::from).collect();
                 Some((labels, Some(cfg.preset as usize)))
             }
-            Transparency => Some(((0..=atmos::MAX_TRANSPARENCY).map(|v| format!("{v} %")).collect(), Some(cfg.transparency as usize))),
-            Grain => Some((grain_levels().map(|v| format!("{v} %")).collect(), grain_levels().position(|v| v == cfg.grain))),
+            Transparency => Some(((0..=atmos::MAX_TRANSPARENCY).map(|v| tf!("{v} %", "{v} %", tr: "%{v}", tw: "{v} %")).collect(), Some(cfg.transparency as usize))),
+            Grain => Some((grain_levels().map(|v| tf!("{v} %", "{v} %", tr: "%{v}", tw: "{v} %")).collect(), grain_levels().position(|v| v == cfg.grain))),
             Landscape => None,
         }
     }

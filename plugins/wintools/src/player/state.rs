@@ -7,7 +7,9 @@ use windows::Win32::Media::MediaFoundation::IMFPMediaPlayer;
 
 pub(super) const EXTS: [&str; 16] = ["mp3", "wav", "wma", "m4a", "aac", "flac", "ogg", "opus", "mp4", "m4v", "mkv", "avi", "wmv", "mov", "webm", "3gp"];
 pub(super) const VIDEO: [&str; 8] = ["mp4", "m4v", "mkv", "avi", "wmv", "mov", "webm", "3gp"];
-pub(super) const FILTER: &str = "Media|*.mp3;*.wav;*.wma;*.m4a;*.aac;*.flac;*.ogg;*.opus;*.mp4;*.m4v;*.mkv;*.avi;*.wmv;*.mov;*.webm;*.3gp|*.*|*.*|";
+pub(super) fn filter() -> String {
+    winrust_common::t!("Media", "Media", tr: "Medya dosyaları", tw: "媒體檔案").to_string() + "|*.mp3;*.wav;*.wma;*.m4a;*.aac;*.flac;*.ogg;*.opus;*.mp4;*.m4v;*.mkv;*.avi;*.wmv;*.mov;*.webm;*.3gp|*.*|*.*|"
+}
 pub(super) const TICKS: i64 = 10_000_000; // MFPlay times are in 100 ns
 
 /// Part of the painted window under the pointer.

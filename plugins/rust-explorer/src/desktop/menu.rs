@@ -147,7 +147,7 @@ pub(crate) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
         let sizes = CreatePopupMenu();
         // Explorer's three names, plus the step between that only we have
         for (id, size, name) in [(43usize, 125, Some(viewmode::large_label())), (42, 100, Some(viewmode::medium_label())), (41, 85, None), (40, 75, Some(viewmode::small_label()))] {
-            menu::item(sizes, id, "\u{E8A9}", &name.map_or_else(|| format!("{size}%"), |n| format!("{n} ({size}%)")), desktop_scale() == size);
+            menu::item(sizes, id, "\u{E8A9}", &name.map_or_else(|| tf!("{size}%", "{size}%", tr: "%{size}", tw: "{size}%"), |n| tf!("{n} ({size}%)", "{n} ({size}%)", tr: "{n} (%{size})", tw: "{n} ({size}%)")), desktop_scale() == size);
         }
         menu::submenu(view, "\u{E8A9}", t!("Размер значков рабочего стола", "Desktop icon size", ar: "حجم رموز سطح المكتب", ja: "デスクトップ アイコンのサイズ", pt: "Tamanho dos ícones da área de trabalho", zh: "桌面图标大小", es: "Tamaño de los iconos del escritorio", de: "Größe der Desktopsymbole", fr: "Taille des icônes du bureau", tr: "Masaüstü simge boyutu", tw: "桌面圖示大小", uk: "Розмір значків робочого стола", pl: "Rozmiar ikon pulpitu"), sizes);
         let labels = CreatePopupMenu();

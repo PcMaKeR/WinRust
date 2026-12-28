@@ -132,7 +132,7 @@ fn every_section_has_a_title_and_rows() {
 
 #[test]
 fn the_section_winrust_settings_asks_for_has_a_switch_for_every_win_x_item() {
-    assert_eq!(sections()[rows_extra::WINX].1, t!("Меню кнопки «Пуск»", "Start button menu", tw: "「開始」按鈕選單"));
+    assert_eq!(sections()[rows_extra::WINX].1, t!("Меню кнопки «Пуск»", "Start button menu", tr: "Başlat düğmesi menüsü", tw: "「開始」按鈕選單"));
     let switches = || page().iter().filter(|r| matches!(r.kind, Kind::Toggle(_))).count();
     // from another section, as with the window already open, and with no message to the window itself (1 is no window)
     unsafe { goto(1 as HWND, about::SECTION) };

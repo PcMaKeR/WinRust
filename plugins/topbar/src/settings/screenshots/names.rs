@@ -5,7 +5,7 @@ const STYLES: [&str; 3] = ["%Y-%m-%d %H-%M-%S", "%Y%m%d_%H%M%S", "%window %Y-%m-
 
 /// Only split the literal prefix. Keep any custom placeholders and escaped percent signs intact.
 fn parts(name: &str) -> (String, &str) {
-    let name = if name.is_empty() { shotcfg::DEFAULT_NAME } else { name };
+    let name = if name.is_empty() { shotcfg::default_name() } else { name };
     let mut rest = name;
     while let Some((_, tail)) = rest.split_once('%') {
         if let Some(next) = tail.strip_prefix('%') {
@@ -86,7 +86,7 @@ mod tests {
     #[test]
     fn editing_a_prefix_keeps_placeholders_and_treats_percent_as_text() {
         let (prefix, suffix) = parts("");
-        assert_eq!(template(&prefix, suffix), shotcfg::DEFAULT_NAME);
+        assert_eq!(template(&prefix, suffix), shotcfg::default_name());
         let name = template("100% ", "%window-%H");
         assert_eq!(parts(&name), ("100% ".into(), "%window-%H"));
         assert_eq!(shotcfg::file_name(&name, [2026, 12, 24, 9, 0, 0], "Editor"), "100% Editor-09");

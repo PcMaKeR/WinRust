@@ -91,7 +91,7 @@ pub(in crate::fly::draw) unsafe fn paint_mixer(
         let vpct = crate::slider::shown_volume((vol, muted));
         track(dc, vrc, vpct as f32 / 100.0);
         SelectObject(dc, f_semi);
-        text(dc, &format!("{vpct}%"), RECT { left: vrc.right - sc(SL_PCT_W), right: vrc.right - sc(4), ..vrc }, pal().dim, DT_RIGHT);
+        text(dc, &crate::shared::percent(vpct), RECT { left: vrc.right - sc(SL_PCT_W), right: vrc.right - sc(4), ..vrc }, pal().dim, DT_RIGHT);
     }
 
     // Apps section caption + card (omitted when a tiny work area leaves no room for the apps viewport).
@@ -209,7 +209,7 @@ pub(in crate::fly::draw) unsafe fn paint_mixer(
                     let pct = crate::slider::shown_volume((app.vol, app.muted));
                     track(dc, slide_rc, pct as f32 / 100.0);
                     SelectObject(dc, f_semi);
-                    text(dc, &format!("{pct}%"), RECT { left: slide_rc.right - sc(SL_PCT_W), right: slide_rc.right - sc(4), ..slide_rc }, pal().dim, DT_RIGHT);
+                    text(dc, &crate::shared::percent(pct), RECT { left: slide_rc.right - sc(SL_PCT_W), right: slide_rc.right - sc(4), ..slide_rc }, pal().dim, DT_RIGHT);
                 }
             });
 

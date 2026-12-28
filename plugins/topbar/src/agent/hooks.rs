@@ -20,7 +20,7 @@ fn ours(hook: &Value) -> bool {
 pub(crate) fn merge(settings: &str, exe: Option<&str>) -> Result<String, String> {
     let text = settings.trim_start_matches('\u{feff}').trim();
     let mut root: Value = if text.is_empty() { json!({}) } else { serde_json::from_str(text).map_err(|e| format!("settings.json: {e}"))? };
-    let odd = || "settings.json: unexpected shape, nothing changed".to_string();
+    let odd = || t!("settings.json: unexpected shape, nothing changed", "settings.json: unexpected shape, nothing changed", tw: "settings.json：結構不符預期，未變更任何內容", tr: "settings.json: beklenmeyen dosya yapısı, hiçbir şey değiştirilmedi").to_string();
     let top = root.as_object_mut().ok_or_else(odd)?;
     let mut hooks = match top.get("hooks") {
         None => Map::new(),

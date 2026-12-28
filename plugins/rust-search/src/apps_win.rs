@@ -176,7 +176,7 @@ fn shown() -> Vec<usize> {
         let f = s.filter.trim().to_lowercase();
         (0..l.len()).filter(|&i| {
             let e = &l[i];
-            f.is_empty() || e.name.to_lowercase().contains(&f) || e.author.to_lowercase().contains(&f) || e.category.to_lowercase().contains(&f)
+            f.is_empty() || e.name.to_lowercase().contains(&f) || e.author.to_lowercase().contains(&f) || e.category.to_lowercase().contains(&f) || catalog_text(&e.category).to_lowercase().contains(&f)
         }).collect()
     })
 }

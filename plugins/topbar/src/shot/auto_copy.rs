@@ -84,7 +84,7 @@ fn format_sub(time: &str, w: i32, h: i32, edit_prompt: Option<&str>) -> String {
 /// Unique temporary PNG path for opening an external editor without saving to the screenshot folder.
 pub(crate) fn temp_edit_path(id: u64) -> PathBuf {
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-    std::env::temp_dir().join(format!("Screenshot {ms}-{id}.png"))
+    std::env::temp_dir().join(tf!("Screenshot {ms}-{id}.png", "Screenshot {ms}-{id}.png", tw: "螢幕擷取畫面 {ms}-{id}.png", tr: "Ekran görüntüsü {ms}-{id}.png"))
 }
 
 unsafe fn free_bmp(bmp: isize) {

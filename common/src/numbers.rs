@@ -47,6 +47,12 @@ fn dotted_thousands(number: &str) -> bool {
         && rest.split('.').all(|group| group.len() == 3 && digits(group)) && !fraction.is_empty() && digits(fraction)
 }
 
+/// A formatted number with Turkish's decimal comma; the other languages keep the point. `l` is the caller's `lang!()`,
+/// so that its unit tests stay Russian whatever the language of the machine.
+pub fn local(l: crate::Lang, s: String) -> String {
+    if l == crate::Lang::Tr { s.replace('.', ",") } else { s }
+}
+
 /// The `p` of a "p%" at the start of `t` that ends a term, and its length: in 200+10% the ten percent are of the 200.
 pub fn percent_term(t: &[char]) -> Option<(f64, usize)> {
     let n = t.iter().take_while(|c| c.is_ascii_digit() || **c == '.').count();
@@ -75,6 +81,12 @@ mod tests {
             ("1,234.56+1.234,56", "1234.56+1.234.56", "1234.56+1234.56"), ("1.234,56+2.345,67/1,5", "1.234.56+2.345.67/1.5", "1234.56+2345.67/1.5")] {
             assert_eq!((points(s, false).as_str(), points(s, true).as_str()), (point, comma), "{s}");
         }
+    }
+
+    #[test]
+    fn turkish_writes_a_decimal_comma() {
+        use crate::Lang::{En, Ru, Tr};
+        assert_eq!([Tr, En, Ru].map(|l| local(l, "1.5 GB".into())), ["1,5 GB", "1.5 GB", "1.5 GB"]);
     }
 
     #[test]

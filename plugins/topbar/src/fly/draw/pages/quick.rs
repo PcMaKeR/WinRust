@@ -89,7 +89,7 @@ pub(in crate::fly::draw) unsafe fn paint_quick(dc: HDC, k: Kind, w: i32, h: i32,
             let brc = rs.iter().find(|(_, a)| *a == Act::BrightSlide).unwrap().0;
             track(dc, brc, b as f32 / 100.0);
             SelectObject(dc, f_semi);
-            text(dc, &format!("{}%", b.clamp(0, 100)), RECT { left: brc.right - sc(SL_PCT_W), right: brc.right - sc(4), ..brc }, pal().dim, DT_RIGHT);
+            text(dc, &crate::shared::percent(b.clamp(0, 100)), RECT { left: brc.right - sc(SL_PCT_W), right: brc.right - sc(4), ..brc }, pal().dim, DT_RIGHT);
             y += 44;
         }
         g(Act::Mute, r(24, y + 2, 60, y + 38), card, mix(card, pal().text, 0.08), sc(36));
@@ -99,7 +99,7 @@ pub(in crate::fly::draw) unsafe fn paint_quick(dc: HDC, k: Kind, w: i32, h: i32,
         let vpct = crate::slider::shown_volume((vol, muted));
         track(dc, vrc, vpct as f32 / 100.0);
         SelectObject(dc, f_semi);
-        text(dc, &format!("{vpct}%"), RECT { left: vrc.right - sc(SL_PCT_W), right: vrc.right - sc(4), ..vrc }, if muted { theme.map_or(pal().dim, |t| t.bad) } else { pal().dim }, DT_RIGHT);
+        text(dc, &crate::shared::percent(vpct), RECT { left: vrc.right - sc(SL_PCT_W), right: vrc.right - sc(4), ..vrc }, if muted { theme.map_or(pal().dim, |t| t.bad) } else { pal().dim }, DT_RIGHT);
         if let Some(&(mr, _)) = rs.iter().find(|(_, a)| *a == Act::Mixer) {
             g(Act::Mixer, RECT { top: mr.top + sc(2), bottom: mr.bottom - sc(2), ..mr }, card, mix(card, pal().text, 0.08), sc(36));
             SelectObject(dc, f_glyph);
@@ -161,7 +161,7 @@ pub(in crate::fly::draw) unsafe fn paint_quick(dc: HDC, k: Kind, w: i32, h: i32,
             SelectObject(dc, f_glyph);
             crate::status::themes::control(dc, if ac { "\u{E83E}" } else { "\u{E83F}" }, r(26, h - 48, 50, h - 12), crate::paint::atmosphere::signal(battery_color(pct, ac, SAVER.load(Relaxed), icon_ink())), DT_CENTER);
             SelectObject(dc, f_semi);
-            text(dc, &format!("{pct}%"), r(54, h - 48, 98, h - 12), pal().text, DT_LEFT);
+            text(dc, &crate::shared::percent(pct), r(54, h - 48, 98, h - 12), pal().text, DT_LEFT);
         }
         let gear = r(w - 54, h - 50, w - 14, h - 10);
         let hg = over == Some(Act::Settings("ms-settings:"));

@@ -8,7 +8,9 @@ pub(crate) struct Cfg {
     pub name: String,
 }
 
-pub(crate) const DEFAULT_NAME: &str = "Screenshot %Y-%m-%d %H-%M-%S";
+pub(crate) fn default_name() -> &'static str {
+    t!("Screenshot %Y-%m-%d %H-%M-%S", "Screenshot %Y-%m-%d %H-%M-%S", tw: "螢幕擷取畫面 %Y-%m-%d %H-%M-%S", tr: "Ekran görüntüsü %Y-%m-%d %H-%M-%S")
+}
 
 pub(crate) fn parse(text: &str) -> Cfg {
     let mut c = Cfg::default();
@@ -64,7 +66,7 @@ pub(crate) fn with_line(text: &str, key: &str, value: &str) -> String {
 /// The file name (no extension) of the template: %Y %m %d %H %M %S, %window (the program in front), %% a percent sign.
 /// `t`: year, month, day, hour, minute, second. Characters a file name cannot hold become `_`.
 pub(crate) fn file_name(template: &str, t: [u16; 6], window: &str) -> String {
-    let template = if template.is_empty() { DEFAULT_NAME } else { template };
+    let template = if template.is_empty() { default_name() } else { template };
     let mut out = String::new();
     let mut rest = template;
     while let Some(at) = rest.find('%') {
@@ -90,7 +92,7 @@ pub(crate) fn file_name(template: &str, t: [u16; 6], window: &str) -> String {
     out += rest;
     let out: String = out.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).take(150).collect();
     let out = out.trim().trim_end_matches('.').to_string(); // Windows drops these, and ".." must not remain
-    if out.is_empty() { "Screenshot".to_string() } else { out }
+    if out.is_empty() { t!("Screenshot", "Screenshot", tw: "螢幕擷取畫面", tr: "Ekran görüntüsü").to_string() } else { out }
 }
 
 /// The picture Edit opens: the saved file (`saved` is "" when none was kept), else the copy in the temp folder.

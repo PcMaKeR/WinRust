@@ -15,10 +15,10 @@ pub fn size(bytes: u64) -> String {
     const MB: f64 = (1u64 << 20) as f64;
     const GB: f64 = 1024.0 * MB;
     let b = bytes as f64;
-    if b >= 1024.0 * GB { format!("{:.2} TB", b / (1024.0 * GB)) }
+    winrust_common::numbers::local(lang!(), if b >= 1024.0 * GB { format!("{:.2} TB", b / (1024.0 * GB)) }
     else if b >= GB { format!("{:.1} GB", b / GB) }
     else if b >= MB { format!("{:.1} MB", b / MB) }
-    else { format!("{} KB", bytes.div_ceil(1024)) }
+    else { format!("{} KB", bytes.div_ceil(1024)) })
 }
 
 /// "73%, on battery" / "100%, plugged in" / "No battery".
@@ -27,7 +27,7 @@ pub fn battery(on_ac: u8, flag: u8, percent: u8) -> String {
         return t!("Нет батареи", "No battery", ar: "لا توجد بطارية", ja: "バッテリーなし", pt: "Sem bateria", zh: "无电池", es: "Sin batería", de: "Kein Akku", fr: "Aucune batterie", tr: "Pil yok", tw: "無電池", uk: "Немає батареї", pl: "Brak baterii").into();
     }
     let src = if on_ac == 1 { t!("от сети", "plugged in", ar: "موصّل بالكهرباء", ja: "電源接続中", pt: "conectado à tomada", zh: "已接通电源", es: "enchufado", de: "am Netz", fr: "branché sur secteur", tr: "prize takılı", tw: "已接上電源", uk: "від мережі", pl: "zasilanie sieciowe") } else { t!("от батареи", "on battery", ar: "على البطارية", ja: "バッテリー駆動", pt: "na bateria", zh: "使用电池", es: "con batería", de: "im Akkubetrieb", fr: "sur batterie", tr: "pilden çalışıyor", tw: "使用電池", uk: "від батареї", pl: "zasilanie z baterii") };
-    format!("{percent}%, {src}")
+    format!("{}, {src}", crate::percent_label(percent))
 }
 
 pub fn battery_text() -> String {
@@ -270,7 +270,7 @@ fn saver_name(level: u32) -> String {
     match level {
         0 => secs_text(0), // Never
         100.. => t!("Всегда", "Always", ar: "دائمًا", ja: "常に", pt: "Sempre", zh: "始终", cs: "Vždy", es: "Siempre", de: "Immer", fr: "Toujours", tr: "Her zaman", tw: "一律", ko: "항상", uk: "Завжди", pl: "Zawsze").into(),
-        n => format!("{n}%"),
+        n => crate::percent_label(n),
     }
 }
 

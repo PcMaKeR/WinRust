@@ -67,8 +67,9 @@ fn channels() -> Vec<String> {
     all
 }
 
+/// What the box selects; the first four stand there under translated names.
 fn channel() -> String {
-    text(ctl_h(0))
+    LOGS.get(send(ctl_h(0), CB_GETCURSEL, 0, 0) as usize).map_or_else(|| text(ctl_h(0)), |l| l.to_string())
 }
 
 fn query() -> &'static str {
@@ -121,7 +122,7 @@ fn export(h: HWND, query: &str) -> bool {
     if !ok {
         let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32;
         let _ = std::fs::remove_file(&tmp);
-        os_error(h, &log, code);
+        os_error(h, &text(ctl_h(0)), code);
     }
     ok
 }
@@ -131,12 +132,13 @@ fn clear_log(h: HWND) {
     if is_file(&log) {
         return info(h, t!("Это сохранённый журнал: очистить можно только журналы Windows", "This is a saved log: only the logs of Windows can be cleared", ar: "هذا سجل محفوظ: لا يمكن مسح سوى سجلات Windows", ja: "これは保存されたログです。消去できるのは Windows のログだけです", pt: "Este é um log salvo: só os logs do Windows podem ser limpos", zh: "这是已保存的日志：只能清除 Windows 的日志", es: "Este es un registro guardado: solo se pueden borrar los registros de Windows", de: "Das ist ein gespeichertes Protokoll: Nur die Protokolle von Windows lassen sich löschen", fr: "Ceci est un journal enregistré : seuls les journaux de Windows peuvent être effacés", tr: "Bu kayıtlı bir günlük: yalnızca Windows günlükleri temizlenebilir", tw: "這是已儲存的記錄檔：只能清除 Windows 的記錄檔", uk: "Це збережений журнал: очистити можна лише журнали Windows", pl: "To jest zapisany dziennik: czyścić można tylko dzienniki Windows"));
     }
+    let (id, log) = (log, text(ctl_h(0))); // `log` as the box shows it
     let ask = tf!("Очистить журнал «{log}»? Сначала сохраните его копию: без неё журнал не очищается.", "Clear the '{log}' log? Save a copy first: without one it is not cleared.", ar: "مسح سجل '{log}'؟ احفظ نسخة أولًا: دونها لن يُمسح.", tw: "要清除「{log}」記錄嗎？請先儲存複本：若未儲存複本，將不會清除記錄。", uk: "Очистити журнал «{log}»? Спочатку збережіть його копію: без неї журнал не очищується.", es: "¿Borrar el registro «{log}»? Guarde primero una copia: sin ella no se borra.", fr: "Effacer le journal « {log} » ? Enregistrez d’abord une copie : sans elle, il n’est pas effacé.", de: "Das Protokoll „{log}“ löschen? Speichern Sie zuerst eine Kopie: Ohne sie wird es nicht gelöscht.", tr: "\"{log}\" günlüğü temizlensin mi? Önce bir kopyasını kaydedin: kopya olmadan temizlenmez.", pl: "Wyczyścić dziennik „{log}”? Najpierw zapisz kopię: bez niej nie zostanie wyczyszczony.");
     // the copy holds everything, whatever the level filter says
     if !confirm(h, &ask) || !export(h, "*") {
         return;
     }
-    if unsafe { EvtClearLog(0, w(&log).as_ptr(), null(), 0) } == 0 {
+    if unsafe { EvtClearLog(0, w(&id).as_ptr(), null(), 0) } == 0 {
         let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32;
         return os_error(h, &log, code);
     }
@@ -185,7 +187,7 @@ fn load(h: HWND) {
     let q = unsafe { EvtQuery(0, w(log).as_ptr(), w(query()).as_ptr(), if is_file(log) { EvtQueryFilePath } else { EvtQueryChannelPath } | EvtQueryReverseDirection) };
     if q == 0 {
         let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32;
-        return os_error(h, log, code); // Security needs administrator
+        return os_error(h, &text(ctl_h(0)), code); // Security needs administrator
     }
     let mut events = Vec::new();
     let mut batch = [0isize; 64];
@@ -206,8 +208,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
     match msg {
         WM_CREATE => {
             let combo = ctl(h, "COMBOBOX", "", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32, 0, 1);
-            for l in channels() {
-                send(combo, CB_ADDSTRING, 0, w(&l).as_ptr() as isize);
+            for (i, l) in channels().iter().enumerate() {
+                let shown = winrust_common::tables::text(winrust_common::lang!(), l).filter(|_| i < LOGS.len()).unwrap_or(l);
+                send(combo, CB_ADDSTRING, 0, w(shown).as_ptr() as isize);
             }
             let level = ctl(h, "COMBOBOX", "", WS_TABSTOP | CBS_DROPDOWNLIST as u32, 0, 4);
             for (l, _) in levels() {

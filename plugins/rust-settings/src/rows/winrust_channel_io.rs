@@ -112,7 +112,7 @@ pub(super) fn winrust_dev_rows() -> Vec<Row> {
     if !(installed_dev_build().is_some() || pending || st.needs_git || st.downloaded_zip.is_some()) {
         return rows;
     }
-    let note = if pending && (st.note.is_empty() || winrust_common::install::is_up_to_date(&st.note)) { pending_note() } else { st.note.clone() };
+    let note = if pending && (st.note.is_empty() || winrust_common::install::is_up_to_date(&st.note)) { pending_note() } else { super::winrust_updates::localize_saved_note(&st.note) };
     if !note.is_empty() { rows.push(Row::Info(t!("Сборка main", "Main build", ar: "إصدار main", ja: "main ビルド", pt: "Build main", zh: "main 构建", cs: "Sestavení main", es: "Compilación main", de: "main-Build", fr: "Build main", tr: "main derlemesi", tw: "main 建置", ko: "main 빌드", uk: "Збірка main", pl: "Kompilacja main").into(), note)); }
     rows.extend(dev_action_rows(&st, pending));
     rows

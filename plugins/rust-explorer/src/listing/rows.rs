@@ -104,12 +104,12 @@ pub(crate) fn type_text(name: &str, dir: bool) -> String {
 
 /// Explorer shows file sizes in KB; the bigger ones read better in MB / GB / TB.
 pub(crate) fn size_text(b: u64) -> String {
-    match b {
+    winrust_common::numbers::local(winrust_common::lang!(), match b {
         0..0x10_0000 => format!("{} KB", b.div_ceil(1024)),
         0x10_0000..0x4000_0000 => format!("{:.1} MB", b as f64 / (1u64 << 20) as f64),
         0x4000_0000..0x100_0000_0000 => format!("{:.2} GB", b as f64 / (1u64 << 30) as f64),
         _ => format!("{:.2} TB", b as f64 / (1u64 << 40) as f64),
-    }
+    })
 }
 
 pub(crate) fn date_text(ft: u64) -> String {
@@ -119,7 +119,7 @@ pub(crate) fn date_text(ft: u64) -> String {
         let f = FILETIME { dwLowDateTime: ft as u32, dwHighDateTime: (ft >> 32) as u32 };
         let (mut u, mut l): (SYSTEMTIME, SYSTEMTIME) = (std::mem::zeroed(), std::mem::zeroed());
         if FileTimeToSystemTime(&f, &mut u) == 0 || SystemTimeToTzSpecificLocalTime(ptr::null(), &u, &mut l) == 0 { return String::new(); }
-        format!("{:04}-{:02}-{:02} {:02}:{:02}", l.wYear, l.wMonth, l.wDay, l.wHour, l.wMinute)
+        tf!("{:04}-{:02}-{:02} {:02}:{:02}", "{:04}-{:02}-{:02} {:02}:{:02}", tr: "{2:02}.{1:02}.{0:04} {3:02}:{4:02}", tw: "{:04}-{:02}-{:02} {:02}:{:02}", l.wYear, l.wMonth, l.wDay, l.wHour, l.wMinute)
     }
 }
 

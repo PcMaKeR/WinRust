@@ -61,7 +61,7 @@ pub fn agg_text(d: &Data, m: Metric) -> String {
     if m == Metric::Net {
         return crate::model::fmt_net_ru(d.sample.net.as_ref().map_or(0.0, |n| n.rx + n.tx), d.sample.net.is_some());
     }
-    format!("{:.0}%", agg_value(d, m))
+    percent(agg_value(d, m))
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

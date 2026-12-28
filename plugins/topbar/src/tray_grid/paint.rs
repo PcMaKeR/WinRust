@@ -55,14 +55,14 @@ pub(crate) unsafe fn paint_system_h(dc: HDC, l: &Layout, hot: i32, top: i32, bot
         }
         if opt(Opt::NoBatteryPct) == 0 {
             SelectObject(dc, f_txt);
-            ink_text(dc, &format!("{pct}%"), cell(x + slot_px + gap_px, pct_px), pal().text, DT_LEFT);
+            ink_text(dc, &crate::shared::percent(pct), cell(x + slot_px + gap_px, pct_px), pal().text, DT_LEFT);
         }
         x += sc(g.bat);
     }
     for d in devs {
         ink_glyph(dc, d.glyph, cell(x, slot_px), pal().text);
         SelectObject(dc, f_txt);
-        ink_text(dc, &format!("{}%", d.pct), cell(x + slot_px + gap_px, pct_px), if d.pct <= 15 { BAD } else { pal().text }, DT_LEFT);
+        ink_text(dc, &crate::shared::percent(d.pct), cell(x + slot_px + gap_px, pct_px), if d.pct <= 15 { BAD } else { pal().text }, DT_LEFT);
         x += sc(g.dev);
     }
 }
@@ -117,7 +117,7 @@ pub(crate) unsafe fn paint_system_v(dc: HDC, l: &Layout, hot: i32, lft: i32, rgt
         }
         if opt(Opt::NoBatteryPct) == 0 {
             SelectObject(dc, f_small);
-            ink_text(dc, &format!("{pct}%"), cell(y + slot_px, sc(VERT_BAT_PCT_H)), pal().text, DT_CENTER);
+            ink_text(dc, &crate::shared::percent(pct), cell(y + slot_px, sc(VERT_BAT_PCT_H)), pal().text, DT_CENTER);
         }
     }
 }

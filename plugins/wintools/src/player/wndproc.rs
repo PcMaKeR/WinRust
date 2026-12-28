@@ -213,7 +213,7 @@ pub(super) unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         WM_COMMAND => {
             match wp & 0xffff {
             3 => {
-                if let Some(p) = open_file(h, FILTER) {
+                if let Some(p) = open_file(h, &filter()) {
                     open_all(h, vec![p]);
                 }
             }

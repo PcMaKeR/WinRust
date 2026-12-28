@@ -11,7 +11,7 @@ mod popup;
 mod toast;
 
 pub(crate) use toast::{
-    launch_dev_uri, launch_notice, parse_apply_uri, parse_dev_uri, refresh_toast_if_registered, unregister_toast,
+    launch_dev_uri, launch_notice, notify_title, parse_apply_uri, parse_dev_uri, refresh_toast_if_registered, unregister_toast,
 };
 use popup::show_custom_popup;
 use toast::show_windows_toast;

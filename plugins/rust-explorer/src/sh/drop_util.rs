@@ -1,7 +1,7 @@
 use std::{ffi::c_void, os::windows::ffi::OsStrExt, path::{Path, PathBuf}};
 use windows::{core::*, Win32::{Foundation::*, System::{Com::*, DataExchange::RegisterClipboardFormatW, Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE}, Ole::*, SystemServices::{MK_RBUTTON, MODIFIERKEYS_FLAGS}}, UI::{Shell::*, WindowsAndMessaging::*}}};
 use super::clip::ui;
-use winrust_common::t;
+use winrust_common::{t, tf};
 
 /// Starts an OLE drag of `paths`. A non-null `list` supplies the shell's default drag image; desktop icon drags
 /// pass null and draw their own live, snapped target preview.
@@ -131,8 +131,8 @@ pub fn open_with_files(h: HWND, target: &Path, paths: &[PathBuf]) {
 
 /// Creates a `.lnk` shortcut to `src` in folder `dest` and returns the file it made (#1017).
 pub fn create_shortcut(src: &Path, dest: &Path) -> std::result::Result<PathBuf, String> {
-    let name = src.file_name().ok_or_else(|| "no file name".to_string())?.to_string_lossy();
-    write_shortcut(src, "", crate::jobs::free_name(dest, &format!("{name} - Shortcut.lnk"), false))
+    let name = src.file_name().ok_or_else(|| t!("no file name", "no file name", tr: "dosya adı yok", tw: "沒有檔案名稱").to_string())?.to_string_lossy();
+    write_shortcut(src, "", crate::jobs::free_name(dest, &tf!("{name} - Shortcut.lnk", "{name} - Shortcut.lnk", tr: "{name} - Kısayol.lnk", tw: "{name} - 捷徑.lnk"), false))
 }
 
 /// Writes the shortcut file `lnk` to `src`, started with `args`, and returns it.

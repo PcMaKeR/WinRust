@@ -98,7 +98,7 @@ pub(super) fn fill_units() {
     for (id, first) in [(FROM, 0), (TO, 1)] {
         send(item(id), CB_RESETCONTENT, 0, 0);
         for (name, _) in categories()[c].1 {
-            send(item(id), CB_ADDSTRING, 0, w(name).as_ptr() as isize);
+            send(item(id), CB_ADDSTRING, 0, w(winrust_common::tables::extra(name, name)).as_ptr() as isize);
         }
         send(item(id), CB_SETCURSEL, first, 0);
     }

@@ -26,7 +26,8 @@ pub(super) fn query_pipes(drives: &[char], q: &str) -> Option<Hits> {
     for reply in replies {
         indexed = true;
         for line in reply.lines() {
-            if line.starts_with("... ") { hits.more = format!(", {}", line.trim_start_matches("... ")); continue; }
+            // "... 3839 more (page:2)"
+            if let Some((n, rest)) = line.strip_prefix("... ").and_then(|l| l.split_once(' ')) { hits.more = tf!(", {n} {rest}", ", {n} {rest}", tr: ", {n} sonuç daha", tw: ", {n} {rest}"); continue; }
             if in_recycle_bin(line) { continue; }
             let m = fs::metadata(line).ok();
             hits.rows.push(row(line.to_string(), m.as_ref()));

@@ -83,7 +83,7 @@ pub(super) unsafe fn theme_rows() -> Vec<Row> {
             let label = if ms == 0 {
                 t!("Сразу", "Immediately", ar: "فورًا", ja: "すぐ", pt: "Imediatamente", zh: "立即", cs: "Ihned", es: "Al instante", de: "Sofort", fr: "Immédiatement", tr: "Hemen", tw: "立即", ko: "즉시", uk: "Одразу", pl: "Od razu").to_string()
             } else {
-                tf!("{} с", "{} s", ar: "{} ثانية", ja: "{} 秒", pt: "{} s", zh: "{} 秒", cs: "{} s", es: "{} s", de: "{} s", fr: "{} s", tr: "{} sn", tw: "{} 秒", ko: "{}초", uk: "{} с", pl: "{} s", ms as f32 / 1000.0)
+                i18n::numbers::local(lang!(), tf!("{} с", "{} s", ar: "{} ثانية", ja: "{} 秒", pt: "{} s", zh: "{} 秒", cs: "{} s", es: "{} s", de: "{} s", fr: "{} s", tr: "{} sn", tw: "{} 秒", ko: "{}초", uk: "{} с", pl: "{} s", ms as f32 / 1000.0))
             };
             (opt_v, label)
         })

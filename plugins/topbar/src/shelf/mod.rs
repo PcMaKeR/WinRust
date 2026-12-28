@@ -172,7 +172,7 @@ pub(crate) unsafe fn update_at(key: isize, m: [i32; 4], p: f32, active: bool) {
     }
     let (pct, ac) = BAT.get();
     if pct >= 0 {
-        words.push((format!("{pct}%"), if pct <= 20 && !ac { rgb(255, 105, 97) } else { quiet }));
+        words.push((shared::percent(pct), if pct <= 20 && !ac { rgb(255, 105, 97) } else { quiet }));
     }
     let mut hs = std::collections::hash_map::DefaultHasher::new();
     (apps.iter().map(|(i, f)| (*i as isize, *f)).collect::<Vec<_>>(), &words, SCALE.get().to_bits(), p_.accent, p_.text).hash(&mut hs);

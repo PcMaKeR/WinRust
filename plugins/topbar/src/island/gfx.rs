@@ -6,7 +6,7 @@ use super::*;
 pub(super) unsafe fn battery(dc: HDC, r: RECT, pct: i32, ac: bool, glyph_c: u32, text_c: u32, fonts: &Fonts) {
     SelectObject(dc, fonts.small);
     let pr = RECT { left: r.right - sc(40), ..r };
-    text(dc, &format!("{pct}%"), pr, text_c, DT_RIGHT);
+    text(dc, &crate::shared::percent(pct), pr, text_c, DT_RIGHT);
     SelectObject(dc, fonts.glyph);
     text(dc, if ac { "\u{E83E}" } else { "\u{E83F}" }, RECT { left: pr.left - sc(28), right: pr.left - sc(4), ..r }, glyph_c, DT_CENTER);
 }

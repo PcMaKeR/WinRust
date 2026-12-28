@@ -12,7 +12,7 @@ fn disk_graphs<'a>(s_active: &'a VecDeque<f32>, s_rd: &'a VecDeque<f32>, s_wr: &
     vec![
         GraphSpec {
             label: t!("Время активности", "Active time", ja: "アクティブな時間", pt: "Tempo ativo", zh: "活动时间", es: "Tiempo activo", de: "Aktive Zeit", fr: "Temps d’activité", tr: "Etkin süre", tw: "作用時間", uk: "Час активності", pl: "Czas aktywności").into(),
-            right: "100%".into(),
+            right: percent(100),
             series: vec![(s_active, color)],
             shade: None,
             ymax: 100.0,
@@ -31,7 +31,7 @@ fn disk_graphs<'a>(s_active: &'a VecDeque<f32>, s_rd: &'a VecDeque<f32>, s_wr: &
 
 fn disk_stats(active: f32, ms: f32, rd: f64, wr: f64) -> Vec<(String, String)> {
     vec![
-        (t!("Время активности", "Active time", ja: "アクティブな時間", pt: "Tempo ativo", zh: "活动时间", es: "Tiempo activo", de: "Aktive Zeit", fr: "Temps d’activité", tr: "Etkin süre", tw: "作用時間", uk: "Час активності", pl: "Czas aktywności").into(), format!("{:.0}%", active)),
+        (t!("Время активности", "Active time", ja: "アクティブな時間", pt: "Tempo ativo", zh: "活动时间", es: "Tiempo activo", de: "Aktive Zeit", fr: "Temps d’activité", tr: "Etkin süre", tw: "作用時間", uk: "Час активності", pl: "Czas aktywności").into(), percent(active)),
         (t!("Средний отклик", "Average response time", ja: "平均応答時間", pt: "Tempo médio de resposta", zh: "平均响应时间", es: "Tiempo medio de respuesta", de: "Durchschnittliche Antwortzeit", fr: "Temps de réponse moyen", tr: "Ortalama yanıt süresi", tw: "平均回應時間", uk: "Середній час відгуку", pl: "Średni czas odpowiedzi").into(), tf!("{} мс", "{} ms", ja: "{} ms", pt: "{} ms", zh: "{} ms", es: "{} ms", de: "{} ms", tw: "{} 毫秒", uk: "{} мс", pl: "{} ms", dec(ms as f64, 1))),
         (t!("Скорость чтения", "Read speed", ja: "読み取り速度", pt: "Velocidade de leitura", zh: "读取速度", es: "Velocidad de lectura", de: "Lesegeschwindigkeit", fr: "Vitesse de lecture", tr: "Okuma hızı", tw: "讀取速度", uk: "Швидкість читання", pl: "Szybkość odczytu").into(), mb_s(rd)),
         (t!("Скорость записи", "Write speed", ja: "書き込み速度", pt: "Velocidade de gravação", zh: "写入速度", es: "Velocidad de escritura", de: "Schreibgeschwindigkeit", fr: "Vitesse d’écriture", tr: "Yazma hızı", tw: "寫入速度", uk: "Швидкість запису", pl: "Szybkość zapisu").into(), mb_s(wr)),
@@ -88,7 +88,7 @@ pub(super) fn disk_item<'a>(d: &'a Data, i: usize, pool_idx: Option<usize>, colo
         kind: pool_idx.map_or(PerfKind::Disk(i), |p| PerfKind::PoolMember(p, i)),
         title: title.clone(),
         line1: if info.kind.is_empty() { t!("Локальный диск", "Local disk", ja: "ローカル ディスク", pt: "Disco local", zh: "本地磁盘", es: "Disco local", de: "Lokaler Datenträger", fr: "Disque local", tr: "Yerel disk", tw: "本機磁碟", uk: "Локальний диск", pl: "Dysk lokalny").into() } else { kind_txt },
-        line2: format!("{:.0}%", dk.active),
+        line2: percent(dk.active),
         graphs: disk_graphs(&dk.s_active, &dk.s_rd, &dk.s_wr, color),
         layout: GLayout::Stack,
         big_title: title,
@@ -145,7 +145,7 @@ pub(super) fn pool_item<'a>(d: &'a Data, p: usize, color: Rgb, full: bool) -> Pe
         kind: PerfKind::Pool(p),
         title: title.clone(),
         line1: model.clone(),
-        line2: format!("{:.0}%", pool.active),
+        line2: percent(pool.active),
         graphs: disk_graphs(&pool.s_active, &pool.s_rd, &pool.s_wr, color),
         layout: GLayout::Stack,
         big_title: title,

@@ -104,7 +104,7 @@ pub(super) fn is_stopped(name: &str) -> Result<bool, ServiceError> {
 pub(super) fn current_state(name: &str) -> Result<ServiceState, ServiceError> {
     let status = settled_status(name)?;
     ServiceState::from_status(status).ok_or_else(|| ServiceError::other(tf!("{name}: нельзя сохранить состояние службы (код {status})",
-        "{name}: cannot save the service state (status {status})", ar: "{name}: لا يمكن حفظ حالة الخدمة (الحالة {status})", es: "{name}: no se puede guardar el estado del servicio (estado {status})", de: "{name}: Der Dienstzustand kann nicht gespeichert werden (Status {status})", fr: "{name} : impossible d’enregistrer l’état du service (état {status})", tr: "{name}: hizmet durumunu kaydedilemiyor (durum {status})", tw: "{name}：無法儲存服務狀態（狀態 {status}）", uk: "{name}: не можна зберегти стан служби (код {status})", pl: "{name}: nie można zapisać stanu usługi (stan {status})")))
+        "{name}: cannot save the service state (status {status})", ar: "{name}: لا يمكن حفظ حالة الخدمة (الحالة {status})", es: "{name}: no se puede guardar el estado del servicio (estado {status})", de: "{name}: Der Dienstzustand kann nicht gespeichert werden (Status {status})", fr: "{name} : impossible d’enregistrer l’état du service (état {status})", tr: "{name}: hizmet durumu kaydedilemiyor (durum {status})", tw: "{name}：無法儲存服務狀態（狀態 {status}）", uk: "{name}: не можна зберегти стан служби (код {status})", pl: "{name}: nie można zapisać stanu usługi (stan {status})")))
 }
 
 pub(super) fn change_start(name: &str, start: u32) -> Result<(), ServiceError> {
