@@ -182,6 +182,7 @@ pub(super) fn save(ask: bool) -> bool {
     DOCS.with_borrow_mut(|all| all[CUR.get()] = d);
     send(e, EM_SETMODIFY, 0, 0);
     titles();
+    if picked { super::win11::opened(); }
     unsafe { KillTimer(main_h(), SAVE_TIMER) };
     persist_session();
     true
@@ -295,5 +296,5 @@ pub(super) fn open(p: PathBuf) {
     });
     titles();
     persist_session();
+    super::win11::opened();
 }
-

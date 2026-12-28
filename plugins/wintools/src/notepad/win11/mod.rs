@@ -1,16 +1,26 @@
 //! Notepad in the look of the Windows 11 Notepad: where everything stands, who paints it, and a subclass of the main window that is
 //! asked before Notepad's own procedure. `git grep win11` finds the lines outside this folder that lead here.
+mod commands;
 mod frame;
 mod look;
+mod menu_bar;
+mod menu_draw;
+mod menu_popup;
+mod menus;
 mod names;
 mod options;
+mod page_setup;
+mod recent;
 mod status;
 mod strip;
 mod tab_menu;
 mod tab_proc;
 
 pub use options::own_style;
+pub(super) use commands::{command, keys};
 pub(super) use names::spoken;
+pub(super) use page_setup::{PRINTER, area};
+pub(super) use recent::opened;
 pub(super) use strip::follow;
 pub(super) use tab_proc::close_pressed;
 
@@ -18,8 +28,8 @@ use super::{format, state::*};
 use crate::{anim, draw, gui::*, player::gdip, theme};
 use look::{font, glyph, look};
 use strip::{NEXT, PREVIOUS};
-use windows_sys::Win32::{Graphics::Gdi::*, UI::Shell::{DefSubclassProc, SetWindowSubclass}};
-use winrust_common::{style, t};
+use windows_sys::Win32::{Graphics::Gdi::*, System::Threading::GetCurrentThreadId, UI::Shell::{DefSubclassProc, SetWindowSubclass}};
+use winrust_common::{Lang, lang, style, t};
 
 const GEAR: usize = 30600;
 const PLUS: usize = 90;
@@ -44,7 +54,17 @@ pub(super) fn attach(h: HWND) {
     if let Some((name, _)) = names::label(1) {
         set_text(plus, &name); // a screen reader would say "plus"
     }
+    if lang!() == Lang::Tr {
+        set_text(unsafe { GetDlgItem(h, MENUS as i32 + 1) }, "Düzenle"); // upstream has "Düzen"
+    }
+    theme::MENU.with_borrow_mut(|m| m.iter_mut().for_each(|m| m.1 = false)); // no column for marks in the menu of the text
     unsafe {
+        for id in menu_bar::BUTTONS {
+            SetWindowSubclass(GetDlgItem(h, id as i32), Some(menu_bar::button_proc), 63, id);
+        }
+        // these two end with the thread
+        SetWindowsHookExW(WH_CBT, Some(menu_popup::born), std::ptr::null_mut(), GetCurrentThreadId());
+        SetWindowsHookExW(WH_MSGFILTER, Some(menu_bar::filter), std::ptr::null_mut(), GetCurrentThreadId());
         SetWindowSubclass(h, Some(proc), 60, 0);
         // the title bar goes now: Windows asks for the client area again
         SetWindowPos(h, std::ptr::null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
@@ -52,9 +72,17 @@ pub(super) fn attach(h: HWND) {
 }
 
 pub(super) fn tab_made(tab: HWND, edit: HWND) {
-    unsafe { SetWindowSubclass(tab, Some(tab_proc::tab_proc), 61, 0) };
+    unsafe {
+        SetWindowSubclass(tab, Some(tab_proc::tab_proc), 61, 0);
+        SetWindowSubclass(edit, Some(menu_bar::text_proc), 64, 0);
+    }
     names::tip(tab, true);
     theme::child(edit);
+}
+
+/// Opens the menu of one of the row's three buttons.
+pub(super) fn drop_menu(i: usize) {
+    menu_bar::open(MENUS + i, false);
 }
 
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
@@ -64,9 +92,22 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usi
     match msg {
         WM_ERASEBKGND => return 1, // WM_PAINT covers it all
         WM_LBUTTONDOWN if status::on_place(h, draw::point(lp)) => return send(h, WM_COMMAND, 26, 0),
+        // under a modal box nothing may switch tabs or start a command
+        WM_COMMAND | WM_SYSCOMMAND if unsafe { IsWindowEnabled(h) } == 0 => {}
         WM_COMMAND if lp != 0 && matches!(wp, PREVIOUS | NEXT) => {
             strip::turn(wp == PREVIOUS);
             return 0;
+        }
+        WM_SYSCOMMAND if wp & 0xFFF0 == SC_KEYMENU as usize && menu_bar::key(lp) => return 0,
+        WM_MENUSELECT => menu_bar::selected(wp, lp),
+        WM_MENUCHAR if (wp >> 16) as u32 & MF_SYSMENU == 0 => return menu_popup::by_letter(lp as HMENU, char::from_u32(wp as u32 & 0xFFFF).unwrap_or('\0')),
+        WM_MEASUREITEM if unsafe { (*(lp as *const MEASUREITEMSTRUCT)).CtlType } == ODT_MENU => {
+            menu_draw::measure(unsafe { &mut *(lp as *mut MEASUREITEMSTRUCT) });
+            return 1;
+        }
+        WM_DRAWITEM if unsafe { (*(lp as *const DRAWITEMSTRUCT)).CtlType } == ODT_MENU => {
+            menu_draw::draw(unsafe { &*(lp as *const DRAWITEMSTRUCT) });
+            return 1;
         }
         WM_NOTIFY if unsafe { (*(lp as *const NMHDR)).code } == TTN_GETDISPINFOW => {
             names::tell(lp);

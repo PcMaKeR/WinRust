@@ -1,5 +1,6 @@
 //! What Notepad keeps for itself: %LOCALAPPDATA%\WinRust\notepad-settings.txt, one `name=value` a line.
-//! `theme=light|dark|system|winrust`, `status=1|0`. Anything else in a value means the default.
+//! `theme=light|dark|system|winrust`, `status=1|0`, `recent=1|0` (the list of recent files), `files=tab|window` (where a file from a
+//! file manager opens). Anything else in a value means the default.
 use super::super::codec::write_atomic;
 use std::{cell::Cell, io::ErrorKind, path::PathBuf};
 use winrust_common::style::{self, OwnStyle, Style};
@@ -39,7 +40,6 @@ fn changed(text: &str, name: &str, value: &str) -> String {
 }
 
 /// Reads the file again first: another Notepad may have changed a setting since.
-#[expect(dead_code)] // the first setting to change comes with the menus
 pub fn set(name: &str, value: &str) {
     let Some(p) = file() else { return };
     let old = match std::fs::read(&p) {
@@ -62,21 +62,37 @@ pub fn status() -> bool {
     STATUS.get()
 }
 
-/// Notepad's look: its own choice, else the one picked for all tools, else Windows 11 in the light or dark of Windows.
-pub fn own_style() -> OwnStyle {
-    let picked = std::env::var_os("APPDATA").is_some_and(|d| PathBuf::from(d).join(r"WinRust\tools-style.txt").exists());
-    style_for(value(&read(), "theme"), picked, style::tools_style())
+pub fn flip_status() {
+    STATUS.set(!status());
+    set("status", if status() { "1" } else { "0" });
 }
 
-fn style_for(theme: Option<&str>, picked: bool, tools: OwnStyle) -> OwnStyle {
-    match theme {
-        Some("light") => OwnStyle::Fixed(Style::Win11Light),
-        Some("dark") => OwnStyle::Fixed(Style::Win11Dark),
-        Some("system") => OwnStyle::Windows,
-        Some("winrust") => tools,
-        _ if picked => tools,
-        _ => OwnStyle::Windows,
-    }
+pub fn recent() -> bool {
+    flag(&read(), "recent", true)
+}
+
+pub fn in_tabs() -> bool {
+    value(&read(), "files") != Some("window")
+}
+
+pub const THEMES: [&str; 4] = ["light", "dark", "system", "winrust"];
+
+/// Which of `THEMES` holds: Notepad's own choice, else the look picked for all tools, else Windows 11 in the light or dark of Windows.
+pub fn theme() -> usize {
+    let picked = std::env::var_os("APPDATA").is_some_and(|d| PathBuf::from(d).join(r"WinRust\tools-style.txt").exists());
+    theme_in(&read(), picked)
+}
+
+fn theme_in(text: &str, picked: bool) -> usize {
+    value(text, "theme").and_then(|v| THEMES.iter().position(|t| *t == v)).unwrap_or(if picked { 3 } else { 2 })
+}
+
+pub fn own_style() -> OwnStyle {
+    style_of(theme(), style::tools_style())
+}
+
+fn style_of(theme: usize, tools: OwnStyle) -> OwnStyle {
+    [OwnStyle::Fixed(Style::Win11Light), OwnStyle::Fixed(Style::Win11Dark), OwnStyle::Windows, tools][theme]
 }
 
 #[test]
@@ -95,8 +111,8 @@ fn a_setting_changes_alone_and_junk_is_the_default() {
 #[test]
 fn windows_11_until_a_look_is_picked() {
     let tools = OwnStyle::Fixed(Style::Terminal);
-    let at = |theme, picked| style_for(theme, picked, tools);
-    assert_eq!([at(None, false), at(Some("blue"), false), at(Some("system"), true)], [OwnStyle::Windows; 3]);
-    assert_eq!([at(None, true), at(Some("blue"), true), at(Some("winrust"), false)], [tools; 3]);
-    assert_eq!([at(Some("light"), true), at(Some("dark"), true)], [Style::Win11Light, Style::Win11Dark].map(OwnStyle::Fixed));
+    let at = |text, picked| style_of(theme_in(text, picked), tools);
+    assert_eq!([at("", false), at("theme=blue", false), at("theme=system", true)], [OwnStyle::Windows; 3]);
+    assert_eq!([at("", true), at("theme=blue", true), at("theme=winrust", false)], [tools; 3]);
+    assert_eq!([at("theme=light", true), at("theme=dark", true)], [Style::Win11Light, Style::Win11Dark].map(OwnStyle::Fixed));
 }

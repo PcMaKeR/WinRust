@@ -68,7 +68,7 @@ pub(super) fn choose_font() {
     }
 }
 pub(super) fn zoom(step: i32) {
-    ZOOM.set(if step == 0 { 100 } else { (ZOOM.get() as i32 + step).clamp(20, 500) as u32 });
+    ZOOM.set(if step == 0 { 100 } else { (ZOOM.get() as i32 + step).clamp(10, 500) as u32 }); // win11: from 10 on
     for d in DOCS.with_borrow(Clone::clone) {
         send(d.edit as HWND, EM_SETZOOM, ZOOM.get() as usize, 100);
     }
@@ -151,7 +151,7 @@ pub(super) fn command(id: usize) {
             super::wrap::toggle();
             sync_view_menu();
         }
-        _ => {}
+        _ => super::win11::command(id),
     }
 }
 

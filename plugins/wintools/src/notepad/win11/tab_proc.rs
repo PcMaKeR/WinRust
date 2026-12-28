@@ -113,11 +113,12 @@ pub unsafe extern "system" fn tab_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::notepad::{actions, tabs::new_tab};
 
-    fn with_tabs(n: usize, test: impl FnOnce(Vec<isize>)) {
+    /// A Notepad window nobody sees, with `n` new tabs.
+    pub fn with_tabs(n: usize, test: impl FnOnce(Vec<isize>)) {
         unsafe { windows_sys::Win32::System::LibraryLoader::LoadLibraryW(w("Msftedit.dll").as_ptr()) };
         let h = window("wr-tab-test", "", 860, 600, actions::proc, MAIN, 0);
         (0..n).for_each(|_| new_tab());

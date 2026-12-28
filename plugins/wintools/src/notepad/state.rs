@@ -1,7 +1,7 @@
 use super::codec::Enc;
 use super::format;
 pub(super) use super::place::{invalidate_place, place_of, read};
-use crate::{gui::*, richedit::*, theme};
+use crate::{gui::*, richedit::*};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -195,19 +195,7 @@ pub(super) const ROW: i32 = 40;
 pub(super) const STATUS: i32 = 32;
 pub(super) const MENUS: usize = 91; // 91..=93
 
-pub(super) use super::win11::{layout, paint};
-
-pub(super) fn drop_menu(i: usize) {
-    let h = main_h();
-    let mut r: RECT = unsafe { std::mem::zeroed() };
-    unsafe {
-        GetWindowRect(GetDlgItem(h, (MENUS + i) as i32), &mut r);
-        let sub = GetSubMenu(BAR.get() as HMENU, i as i32);
-        theme::menu_bg(sub);
-        TrackPopupMenu(sub, TPM_LEFTALIGN | TPM_TOPALIGN, r.left, r.bottom + px(2), 0, h, std::ptr::null());
-        SetFocus(edit()); // the click left it on the menu's button: the next letters would go there
-    }
-}
+pub(super) use super::win11::{drop_menu, layout, paint};
 
 /// In characters; a line end is one.
 pub(super) fn length(e: HWND) -> isize {

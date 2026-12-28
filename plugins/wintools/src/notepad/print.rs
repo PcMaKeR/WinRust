@@ -12,7 +12,10 @@ pub(super) fn print() {
     pd.lStructSize = size_of::<PRINTDLGW>() as u32;
     pd.hwndOwner = main_h();
     pd.Flags = PD_RETURNDC | PD_NOSELECTION | PD_NOPAGENUMS;
-    if unsafe { PrintDlgW(&mut pd) } == 0 {
+    (pd.hDevMode, pd.hDevNames) = super::win11::PRINTER.get(); // the page setup's
+    let go = unsafe { PrintDlgW(&mut pd) } != 0;
+    super::win11::PRINTER.set((pd.hDevMode, pd.hDevNames));
+    if !go {
         return;
     }
     let title = w(&name(&doc()));
@@ -21,10 +24,7 @@ pub(super) fn print() {
         let mut di: DOCINFOW = std::mem::zeroed();
         di.cbSize = size_of::<DOCINFOW>() as i32;
         di.lpszDocName = title.as_ptr();
-        // rich edit measures pages in twips (1/1440 inch)
-        let twips = |index, dpi_index| GetDeviceCaps(dc, index as i32) * 1440 / GetDeviceCaps(dc, dpi_index as i32).max(1);
-        let (width, height, margin) = (twips(HORZRES, LOGPIXELSX), twips(VERTRES, LOGPIXELSY), 1134);
-        let area = RECT { left: margin, top: margin, right: width - margin, bottom: height - margin };
+        let area = super::win11::area(dc);
         if StartDocW(dc, &di) > 0 {
             // without PD_USEDEVMODECOPIES Windows leaves the copies to the program
             for _ in 0..pd.nCopies.max(1) {

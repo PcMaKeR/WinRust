@@ -2,8 +2,8 @@
 # it has open, and ends the process it started. It shows a window: start it on a hidden desktop.
 #   python -I <hidrun.py> powershell -ExecutionPolicy Bypass -File scripts\shot-notepad.ps1 out.png [-Look dark] [-Command 92]
 # -Look: light and dark are the exact Windows 11 looks, anything else is a WINRUST_STYLE (normal, win98, ...).
-# -Command: ids sent as WM_COMMAND, comma separated ("91" presses the first menu's button). Never 19: it reaches other Notepads.
-#   r2 is a right click on the third tab, k40 the key 40 (arrow down) for a menu that is open.
+# -Command: ids, comma separated: a button is clicked ("91": the first menu's), anything else sent as WM_COMMAND. Never 19: it reaches other Notepads.
+#   r2 is a right click on the third tab, r one on the text, k40 the key 40 (arrow down) for a menu that is open.
 # What was drawn last (the end of the text, a menu's last row) is sometimes missing in a picture: take it again.
 param([Parameter(Mandatory)][string]$Png, [string]$Look = 'light', [int]$Tabs = 3, [int]$Active = 0, [string]$Lang = 'tr',
     [int]$Width = 900, [int]$Height = 560, [switch]$Maximized, [string]$Command)
@@ -66,16 +66,17 @@ try {
     foreach ($one in $Command -split ',' -ne '') {
         Start-Sleep -Milliseconds 300
         $id = [int]($one -replace '\D')
-        if ($one -like 'r*') { [void][Shot]::PostMessageW([Shot]::GetDlgItem($h, 200 + $id), 0x7B, 0, 0x640118); continue } # WM_CONTEXTMENU at 280, 100
+        $on = if ($one -eq 'r') { 1 } else { 200 + $id } # all texts have the id 1, the first tab's is found
+        if ($one -like 'r*') { [void][Shot]::PostMessageW([Shot]::GetDlgItem($h, $on), 0x7B, 0, 0x640118); continue } # WM_CONTEXTMENU at 280, 100
         if ($one -like 'k*') { [void][Shot]::PostMessageW($h, 0x100, $id, 0); continue } # WM_KEYDOWN
         $button = if ($id -ge 90) { [Shot]::GetDlgItem($h, $id) } else { 0 } # 90 and up are buttons or commands without a control
-        [void][Shot]::PostMessageW($h, 0x111, $id, $button)
+        [void]$(if ($button -ne 0) { [Shot]::PostMessageW($button, 0xF5, 0, 0) } else { [Shot]::PostMessageW($h, 0x111, $id, 0) }) # BM_CLICK
     }
     Start-Sleep -Milliseconds 900
     $shots = foreach ($one in [Shot]::Of($p.Id)) {
         $r = New-Object Shot+RECT
         [void][Shot]::GetWindowRect($one, [ref]$r)
-        if ($r.R -le $r.L -or $r.B -le $r.T) { continue }
+        if ($r.R -le $r.L -or $r.B -le $r.T -or [Shot]::Class($one) -eq 'SysShadow') { continue } # a menu's shadow would come out black
         $bmp = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
         $g = [System.Drawing.Graphics]::FromImage($bmp)
         $dc = $g.GetHdc()

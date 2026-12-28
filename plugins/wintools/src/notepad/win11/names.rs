@@ -42,17 +42,14 @@ pub fn spoken(d: &Doc) -> String {
     format!("{title}, {}", t!("Изменён", "Modified", ar: "تم التعديل", ja: "変更あり", pt: "Modificado", zh: "已修改", cs: "Změněno", ko: "수정됨", tw: "已修改", uk: "Змінено", es: "Modificado", fr: "Modifié", de: "Geändert", tr: "Değiştirildi", pl: "Zmieniono"))
 }
 
-/// Where `theme::MENU` has the label of a command of the hidden menu.
-pub fn row(id: usize) -> Option<usize> {
-    let mut it: MENUITEMINFOW = unsafe { std::mem::zeroed() };
-    (it.cbSize, it.fMask) = (size_of::<MENUITEMINFOW>() as u32, MIIM_DATA);
-    (unsafe { GetMenuItemInfoW(BAR.get() as HMENU, id as u32, 0, &mut it) } != 0).then_some(it.dwItemData)
-}
-
 /// A command's name and key, as the hidden menu has them.
 pub fn label(id: usize) -> Option<(String, String)> {
-    let row = row(id)?;
-    let text = theme::MENU.with_borrow(|m| m.get(row).map(|m| m.0.clone()))?;
+    let mut it: MENUITEMINFOW = unsafe { std::mem::zeroed() };
+    (it.cbSize, it.fMask) = (size_of::<MENUITEMINFOW>() as u32, MIIM_DATA);
+    if unsafe { GetMenuItemInfoW(BAR.get() as HMENU, id as u32, 0, &mut it) } == 0 {
+        return None;
+    }
+    let text = theme::MENU.with_borrow(|m| m.get(it.dwItemData).map(|m| m.0.clone()))?;
     let (name, key) = text.split_once('\t').unwrap_or((&text, ""));
     Some((name.trim_end_matches('…').into(), key.into()))
 }
@@ -93,8 +90,7 @@ pub fn tell(lp: LPARAM) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::notepad::{actions, tabs::new_tab};
+    use super::{super::tab_proc::tests::with_tabs, *};
 
     #[test]
     fn a_text_is_called_by_its_first_line() {
@@ -110,30 +106,26 @@ mod tests {
 
     #[test]
     fn a_tab_says_its_name_and_whether_it_is_saved() {
-        unsafe { windows_sys::Win32::System::LibraryLoader::LoadLibraryW(w("Msftedit.dll").as_ptr()) };
-        let h = window("wr-names-test", "", 860, 600, actions::proc, MAIN, 0);
-        new_tab();
-        let said = || text(doc().tab as HWND);
-        assert_eq!(said(), "Без имени");
-        set_text(edit(), "\r\nпервая строка\r\nвторая");
-        send(edit(), EM_SETMODIFY, 1, 0);
-        titles();
-        assert_eq!((said().as_str(), text(h).as_str()), ("первая строка, Изменён", "*Без имени — Блокнот"));
-        DOCS.with_borrow_mut(|d| d[0].path = Some(r"C:\папка\заметки.txt".into()));
-        send(edit(), EM_SETMODIFY, 0, 0);
-        titles();
-        assert_eq!(said(), "заметки.txt");
-        let told = |control: isize| {
-            let mut n: NMTTDISPINFOW = unsafe { std::mem::zeroed() };
-            (n.hdr.idFrom, n.hdr.code) = (control as usize, TTN_GETDISPINFOW);
-            send(h, WM_NOTIFY, 0, &mut n as *mut _ as isize);
-            TOLD.with_borrow(|t| from_w(t))
-        };
-        assert_eq!(told(doc().tab), r"C:\папка\заметки.txt");
-        assert_eq!(told(unsafe { GetDlgItem(h, PLUS as i32) } as isize), "Новая вкладка (Ctrl+N)");
-        unsafe {
-            DestroyWindow(h);
-            DestroyMenu(BAR.get() as HMENU);
-        }
+        with_tabs(1, |_| {
+            let h = main_h();
+            let said = || text(doc().tab as HWND);
+            assert_eq!(said(), "Без имени");
+            set_text(edit(), "\r\nпервая строка\r\nвторая");
+            send(edit(), EM_SETMODIFY, 1, 0);
+            titles();
+            assert_eq!((said().as_str(), text(h).as_str()), ("первая строка, Изменён", "*Без имени — Блокнот"));
+            DOCS.with_borrow_mut(|d| d[0].path = Some(r"C:\папка\заметки.txt".into()));
+            send(edit(), EM_SETMODIFY, 0, 0);
+            titles();
+            assert_eq!(said(), "заметки.txt");
+            let told = |control: isize| {
+                let mut n: NMTTDISPINFOW = unsafe { std::mem::zeroed() };
+                (n.hdr.idFrom, n.hdr.code) = (control as usize, TTN_GETDISPINFOW);
+                send(h, WM_NOTIFY, 0, &mut n as *mut _ as isize);
+                TOLD.with_borrow(|t| from_w(t))
+            };
+            assert_eq!(told(doc().tab), r"C:\папка\заметки.txt");
+            assert_eq!(told(unsafe { GetDlgItem(h, PLUS as i32) } as isize), "Новая вкладка (Ctrl+N)");
+        });
     }
 }
