@@ -1,12 +1,12 @@
 //! The tabs: where they stand and how one looks. They are BUTTONs of the main window; what reaches over a tab's edge is drawn by
 //! every window it reaches into.
-use super::{look::{Look, font, icons, look}, tab_proc};
+use super::{frame, look::{Look, font, icons, look}, tab_proc};
 use super::super::state::*;
 use crate::{draw, gui::*, player::gdip, theme};
 use windows_sys::Win32::Graphics::Gdi::*;
 use winrust_common::style;
 
-const LEFT: i32 = 8; // of the first tab
+pub const LEFT: i32 = 40; // of the first tab; the icon stands before it
 const TOP: i32 = 8;
 const WIDEST: i32 = 240;
 const DRAG: i32 = 48; // stays free to drag the window by
@@ -14,19 +14,19 @@ const FOOT: i32 = 4; // the radius of the curves at the selected tab's foot
 
 /// The width each of `n` tabs gets in a window `cx` wide.
 fn width(n: usize, cx: i32) -> i32 {
-    ((cx - px(LEFT + 3 + 32 + DRAG)) / n.max(1) as i32).min(px(WIDEST))
+    ((cx - px(LEFT + 3 + 32 + DRAG + frame::BUTTONS)) / n.max(1) as i32).min(px(WIDEST))
 }
 
 /// Puts the tabs in their places and the "+" behind them.
 pub fn place_tabs(docs: &[Doc], cx: i32) {
     let width = width(docs.len(), cx);
     for (i, d) in docs.iter().enumerate() {
-        place(d.tab as HWND, px(LEFT) + i as i32 * width, px(TOP), width, px(STRIP - TOP));
+        place(d.tab as HWND, px(LEFT) + i as i32 * width, px(TOP), width, px(STRIP) - px(TOP));
     }
     place(unsafe { GetDlgItem(main_h(), 90) }, px(LEFT + 3) + docs.len() as i32 * width, px(13), px(32), px(24));
 }
 
-/// Called by `titles()`: beside the first and the last tab the selected one's curves are the window's to draw.
+/// Redraws the band behind the tabs, called by `titles()` too: the selected tab's curves beside the first and the last tab are drawn there.
 pub fn follow() {
     let h = main_h();
     unsafe { InvalidateRect(h, &RECT { left: 0, top: 0, right: client(h).0, bottom: px(STRIP) }, 0) };
@@ -112,6 +112,7 @@ pub fn paint_tab(c: &NMCUSTOMDRAW) -> bool {
 pub fn paint(dc: HDC, r: RECT) {
     let (k, n) = (look(), DOCS.with_borrow(Vec::len));
     draw::fill(dc, &r, k.strip);
+    frame::paint(dc, r);
     draw::fill(dc, &RECT { top: r.bottom - 1, ..r }, k.edge);
     if CUR.get() == 0 {
         foot(dc, px(LEFT), r.bottom, true, k.strip, &k);

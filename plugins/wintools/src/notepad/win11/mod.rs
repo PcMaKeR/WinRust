@@ -1,5 +1,6 @@
 //! Notepad in the look of the Windows 11 Notepad: where everything stands, who paints it, and a subclass of the main window that is
 //! asked before Notepad's own procedure. `git grep win11` finds the lines outside this folder that lead here.
+mod frame;
 mod look;
 mod options;
 mod status;
@@ -26,7 +27,11 @@ pub(super) fn attach(h: HWND) {
     theme::PAGE.set(Some(look::page));
     style::menus();
     ctl(h, "BUTTON", t!("Параметры", "Settings", ar: "الإعدادات", ja: "設定", pt: "Configurações", zh: "设置", cs: "Nastavení", ko: "설정", tw: "設定", uk: "Параметри", es: "Configuración", fr: "Paramètres", de: "Einstellungen", tr: "Ayarlar", pl: "Ustawienia"), BS_PUSHBUTTON as u32, 0, GEAR);
-    unsafe { SetWindowSubclass(h, Some(proc), 60, 0) };
+    unsafe {
+        SetWindowSubclass(h, Some(proc), 60, 0);
+        // the title bar goes now: Windows asks for the client area again
+        SetWindowPos(h, std::ptr::null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
 }
 
 pub(super) fn tab_made(tab: HWND, edit: HWND) {
@@ -35,6 +40,9 @@ pub(super) fn tab_made(tab: HWND, edit: HWND) {
 }
 
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
+    if let Some(done) = unsafe { frame::message(h, msg, wp, lp) } {
+        return done;
+    }
     match msg {
         WM_ERASEBKGND => return 1, // WM_PAINT covers it all
         WM_LBUTTONDOWN if status::on_place(h, draw::point(lp)) => return send(h, WM_COMMAND, 26, 0),

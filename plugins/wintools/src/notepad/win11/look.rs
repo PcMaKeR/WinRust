@@ -17,6 +17,8 @@ pub struct Look {
     pub hot_text: Option<u32>,
     pub strip_dim: u32,
     pub layer_dim: u32,
+    /// The caption buttons of a window that is not the active one.
+    pub inactive: u32,
     pub tab_hover: u32,
     /// The "+"; the close box of a tab under the pointer; the menu row's buttons and the selected tab's close box.
     pub strip_button: Pair,
@@ -38,13 +40,13 @@ const fn hex(c: u32) -> u32 {
 }
 
 const LIGHT: Look = Look {
-    strip: hex(0xDADADA), layer: hex(0xF4F4F4), page: hex(0xF9F9F9), text: hex(0x1A1A1A), hot_text: None, strip_dim: hex(0x535353), layer_dim: hex(0x5D5D5D),
+    strip: hex(0xDADADA), layer: hex(0xF4F4F4), page: hex(0xF9F9F9), text: hex(0x1A1A1A), hot_text: None, strip_dim: hex(0x535353), layer_dim: hex(0x5D5D5D), inactive: hex(0x797979),
     tab_hover: hex(0xD1D1D1), strip_button: (hex(0xD2D2D2), hex(0xD5D5D5)), tab_button: (hex(0xCACACA), hex(0xCCCCCC)), layer_button: (hex(0xEBEBEB), hex(0xEEEEEE)),
     edge: hex(0xCDCDCD), hairline: hex(0xE6E6E6), tab_line: hex(0xCDCDCD), cell_line: hex(0xE6E6E6), strip_dot: hex(0x797979), layer_dot: hex(0x878787),
 };
 
 const DARK: Look = Look {
-    strip: hex(0x0A0A0A), layer: hex(0x202020), page: hex(0x272727), text: hex(0xFFFFFF), hot_text: None, strip_dim: hex(0xC7C7C7), layer_dim: hex(0xCCCCCC),
+    strip: hex(0x0A0A0A), layer: hex(0x202020), page: hex(0x272727), text: hex(0xFFFFFF), hot_text: None, strip_dim: hex(0xC7C7C7), layer_dim: hex(0xCCCCCC), inactive: hex(0x8C8C8C),
     tab_hover: hex(0x181818), strip_button: (hex(0x181818), hex(0x141414)), tab_button: (hex(0x262626), hex(0x212121)), layer_button: (hex(0x2D2D2D), hex(0x292929)),
     edge: hex(0x090909), hairline: hex(0x1D1D1D), tab_line: hex(0x1E1E1E), cell_line: hex(0x323232), strip_dot: hex(0x909090), layer_dot: hex(0x9A9A9A),
 };
@@ -52,9 +54,9 @@ const DARK: Look = Look {
 /// Asked at every paint: the style, the user's colours and Windows' contrast theme can change at any time.
 pub fn look() -> Look {
     if style::high_contrast() {
-        let [back, text, hot, hot_text] = [COLOR_WINDOW, COLOR_WINDOWTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT].map(|c| unsafe { GetSysColor(c) });
+        let [back, text, hot, hot_text, inactive] = [COLOR_WINDOW, COLOR_WINDOWTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_GRAYTEXT].map(|c| unsafe { GetSysColor(c) });
         return Look {
-            strip: back, layer: back, page: back, text, hot_text: Some(hot_text), strip_dim: text, layer_dim: text, tab_hover: hot, strip_button: (hot, hot), tab_button: (hot, hot),
+            strip: back, layer: back, page: back, text, hot_text: Some(hot_text), strip_dim: text, layer_dim: text, inactive, tab_hover: hot, strip_button: (hot, hot), tab_button: (hot, hot),
             layer_button: (hot, hot), edge: text, hairline: text, tab_line: text, cell_line: text, strip_dot: text, layer_dot: text,
         };
     }
@@ -65,7 +67,7 @@ pub fn look() -> Look {
     }
     let (p, strip) = (pal(), theme::strip());
     Look {
-        strip, layer: p.bg, page: p.bg, text: p.text, hot_text: None, strip_dim: p.dim, layer_dim: p.dim, tab_hover: mix(strip, p.bg, 0.5),
+        strip, layer: p.bg, page: p.bg, text: p.text, hot_text: None, strip_dim: p.dim, layer_dim: p.dim, inactive: mix(strip, p.text, 0.5), tab_hover: mix(strip, p.bg, 0.5),
         strip_button: (p.hover, p.active), tab_button: (p.hover, p.active), layer_button: (p.hover, p.active), edge: p.line, hairline: p.line, tab_line: p.line, cell_line: p.line,
         strip_dot: p.dim, layer_dot: p.dim,
     }
