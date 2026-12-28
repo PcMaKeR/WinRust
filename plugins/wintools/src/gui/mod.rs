@@ -12,8 +12,8 @@ use windows_sys::Win32::{
     UI::{HiDpi::GetDpiForSystem, Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass}},
 };
 
-/// Resource id of this tool's icon (app.rc), set once by main.
-pub static ICON: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+/// Resource id of this tool's icon (app.rc), set once by main; 0 = no tool chosen yet.
+pub static ICON: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 pub fn w(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
@@ -43,8 +43,18 @@ pub fn set_text(h: HWND, s: &str) {
     unsafe { SetWindowTextW(h, w(s).as_ptr()) };
 }
 
+/// The caption of a message box: the name of the tool that asks, never the document in its window's title.
+fn asker(id: usize) -> &'static str {
+    match TOOLS.get(id.wrapping_sub(1)) {
+        Some(("notepad", ..)) => crate::notepad::app_title_for(winrust_common::lang!()),
+        Some(&(_, ru, en)) => winrust_common::tables::extra(en, winrust_common::t!(ru, en)),
+        None => "WinRust",
+    }
+}
+
 pub fn msg_box(owner: HWND, s: &str, flags: u32) -> i32 {
-    unsafe { MessageBoxW(owner, w(s).as_ptr(), w("WinRust").as_ptr(), flags) }
+    let title = asker(ICON.load(std::sync::atomic::Ordering::Relaxed));
+    unsafe { MessageBoxW(owner, w(s).as_ptr(), w(title).as_ptr(), flags) }
 }
 
 pub fn info(owner: HWND, s: &str) {
@@ -185,6 +195,9 @@ pub fn run(main: HWND, keys: &[(bool, u16, usize)]) {
                     send(main, WM_COMMAND, k.2, 0);
                     continue;
                 }
+            }
+            if controls::inner(&m) { // win11
+                continue;
             }
             if m.message == WM_KEYDOWN && m.wParam == VK_TAB as usize && !ctrl && controls::next_control(main, m.hwnd) {
                 continue;

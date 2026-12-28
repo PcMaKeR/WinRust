@@ -161,6 +161,19 @@ unsafe extern "system" fn focus_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, 
     }
 }
 
+thread_local!(static INNER: Cell<isize> = const { Cell::new(0) }); // win11: a child window with controls of its own
+
+/// Tab, Enter and Esc work in `h` as in a dialog. (win11)
+pub fn set_inner(h: HWND) {
+    INNER.set(h as isize);
+}
+
+/// Whether that window took the message. (win11)
+pub fn inner(m: &MSG) -> bool {
+    let h = INNER.get() as HWND;
+    unsafe { IsChild(h, m.hwnd) != 0 && IsDialogMessageW(h, m) != 0 }
+}
+
 /// Tab in `control`, for a window with `keep_focus`: false = not ours.
 pub fn next_control(main: HWND, control: HWND) -> bool {
     unsafe {

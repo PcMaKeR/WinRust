@@ -2,7 +2,7 @@
 //! or what was dropped / loaded from .m3u. Subtitles come from .srt files and show in a strip under the picture.
 //! The window is hand-painted in the WinRust palette (draw.rs, theme.rs): it takes the style picked in the bar live.
 mod delete;
-mod gdip;
+pub(crate) mod gdip; // win11
 mod icons;
 mod layout;
 mod media;

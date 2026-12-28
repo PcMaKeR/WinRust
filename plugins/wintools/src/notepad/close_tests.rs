@@ -1,12 +1,13 @@
 //! Real Notepad controls and files. Only the modal dialog responses are scripted.
 use super::{actions, session_store::load_session_in, state::*, tabs::*};
 use crate::gui::*;
-use std::{cell::Cell, fs, path::{Path, PathBuf}};
+use std::{cell::{Cell, RefCell}, fs, path::{Path, PathBuf}};
 use windows_sys::Win32::{Graphics::Gdi::MapWindowPoints, System::LibraryLoader::LoadLibraryW};
 
 thread_local! {
-    static ANSWER: Cell<i32> = const { Cell::new(IDCANCEL) };
-    static PROMPTS: Cell<usize> = const { Cell::new(0) };
+    pub(super) static ANSWER: Cell<i32> = const { Cell::new(IDCANCEL) };
+    pub(super) static PROMPTS: Cell<usize> = const { Cell::new(0) };
+    pub(super) static SESSION: RefCell<Option<PathBuf>> = const { RefCell::new(None) }; // where tabs are kept, if a test wants it
     static SAVE_AS: Cell<bool> = const { Cell::new(false) };
     static ERROR: Cell<bool> = const { Cell::new(false) };
 }
@@ -26,11 +27,12 @@ pub(super) fn info(_: HWND, _: &str) {
 }
 
 pub(super) fn session_dir() -> Option<PathBuf> {
-    Some(std::env::temp_dir().join(format!("wr-close-{}-{:?}", std::process::id(), std::thread::current().id())))
+    SESSION.with_borrow(Clone::clone)
 }
 
 fn with_window(test: impl FnOnce(&Path)) {
-    let dir = session_dir().unwrap();
+    let dir = std::env::temp_dir().join(format!("wr-close-{}-{:?}", std::process::id(), std::thread::current().id()));
+    SESSION.set(Some(dir.clone()));
     fs::create_dir(&dir).unwrap();
     unsafe { LoadLibraryW(w("Msftedit.dll").as_ptr()) };
     let h = window("wr-close-test", "", 860, 600, actions::proc, MAIN, 0);

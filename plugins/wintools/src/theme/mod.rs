@@ -14,6 +14,7 @@ thread_local! {
     static BG: Cell<(u32, isize)> = const { Cell::new((0, 0)) };
     static FONT: Cell<isize> = const { Cell::new(0) };
     pub(super) static MENU: RefCell<Vec<(String, bool)>> = const { RefCell::new(Vec::new()) }; // (label, checkmark gutter) of owner-drawn menu items
+    pub static PAGE: Cell<Option<fn() -> (u32, u32)>> = const { Cell::new(None) }; // win11: Notepad's own page: background, text
 }
 
 /// The interface face of the current style (for hand-painted text drawn with draw::Font).
@@ -126,8 +127,9 @@ pub fn mark_checkable_menu(menu: HMENU) {
 
 /// RichEdit takes its colours through messages of its own.
 pub fn colour(edit: HWND) {
-    send(edit, crate::richedit::EM_SETBKGNDCOLOR, 0, pal().bg as isize);
-    text_colour(edit, pal().text);
+    let (back, ink) = PAGE.get().map_or_else(|| (pal().bg, pal().text), |page| page()); // win11
+    send(edit, crate::richedit::EM_SETBKGNDCOLOR, 0, back as isize);
+    text_colour(edit, ink);
 }
 
 /// Recolours the text of a RichEdit; that alone does not make it "modified".
@@ -142,6 +144,11 @@ pub fn text_colour(edit: HWND, colour: u32) {
         send(edit, EM_SETCHARFORMAT, scope as usize, &f as *const _ as isize);
     }
     send(edit, EM_SETMODIFY, dirty as usize, 0);
+}
+
+/// A control made after the window opened gets the look the others have. (win11)
+pub fn child(h: HWND) {
+    unsafe { style_child(h, 0) };
 }
 
 unsafe extern "system" fn style_child(h: HWND, _: LPARAM) -> i32 {
@@ -219,7 +226,7 @@ fn apply(main: HWND) {
 pub fn load() {
     let tool = crate::TOOLS.get(ICON.load(std::sync::atomic::Ordering::Relaxed).wrapping_sub(1));
     if tool != Some(&"notify") {
-        style::set_own_style(style::tools_style());
+        style::set_own_style(if tool == Some(&"notepad") { crate::notepad::own_style() } else { style::tools_style() }); // win11
     }
 }
 

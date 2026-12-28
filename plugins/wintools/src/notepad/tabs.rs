@@ -3,7 +3,7 @@ use super::conflict::{Choice, compare_view, external_choice, read_only_view, rel
 use super::session::{clear_session, enabled as session_enabled, persist_session, schedule_save};
 use super::state::*;
 #[cfg(test)]
-use super::close_tests::{info, msg_box, save_file};
+use super::close_tests::{info, save_file};
 use crate::{gui::*, richedit::*};
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::{Graphics::Gdi::InvalidateRect, UI::Shell::SetWindowSubclass};
@@ -37,6 +37,7 @@ pub(super) fn new_tab() {
     pub(super) static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(200);
     let tab = ctl(h, "BUTTON", "", BS_PUSHBUTTON as u32, 0, NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     set_kind(tab, KIND_TAB);
+    super::win11::tab_made(tab, e);
     DOCS.with_borrow_mut(|d| d.push(Doc { edit: e as isize, tab: tab as isize, path: None, enc: Enc::Utf8, lf: false, disk: None, text_id: 0, base_id: 0 }));
     layout();
     switch(DOCS.with_borrow(Vec::len) - 1);
@@ -48,7 +49,7 @@ pub(super) fn may_discard() -> bool {
         return true;
     }
     let ask = tf!("Сохранить изменения в «{}»?", "Save changes to '{}'?", ar: "حفظ التغييرات في '{}'؟", ja: "「{}」への変更を保存しますか?", pt: "Salvar alterações em '{}'?", zh: "是否保存对「{}」的更改？", cs: "Uložit změny v „{}“?", ko: "'{}'의 변경 내용을 저장할까요?", tw: "要儲存對「{}」所做的變更嗎？", uk: "Зберегти зміни в «{}»?", es: "¿Guardar los cambios en «{}»?", fr: "Enregistrer les modifications de « {} » ?", de: "Änderungen an „{}“ speichern?", tr: "\"{}\" değişiklikleri kaydedilsin mi?", pl: "Zapisać zmiany w „{}”?", name(&doc()));
-    match msg_box(main_h(), &ask, MB_YESNOCANCEL | MB_ICONQUESTION) {
+    match super::win11::ask_save(&ask, &name(&doc())) {
         IDYES => save(false),
         IDNO => true,
         _ => false,
@@ -64,10 +65,8 @@ pub(super) fn close_tab(i: usize) {
         return;
     }
     if DOCS.with_borrow(Vec::len) == 1 {
-        if OWNS_SESSION.get() {
-            unsafe { KillTimer(main_h(), SAVE_TIMER) };
-            clear_session();
-        }
+        unsafe { KillTimer(main_h(), SAVE_TIMER) };
+        clear_session(); // win11: a second window's too
         unsafe { DestroyWindow(main_h()) };
         return;
     }
@@ -90,9 +89,10 @@ pub(super) fn close_tab(i: usize) {
 }
 
 pub(super) fn close_all() {
-    if OWNS_SESSION.get() && session_enabled() {
+    if !super::win11::close_waited() { return; }
+    if session_enabled() {
         unsafe { KillTimer(main_h(), SAVE_TIMER) };
-        if persist_session() {
+        if persist_session() && super::win11::given_away() {
             unsafe { DestroyWindow(main_h()) };
             return;
         }
@@ -105,6 +105,7 @@ pub(super) fn close_all() {
             }
         }
     }
+    if !OWNS_SESSION.get() { clear_session(); } // win11: each was asked about
     unsafe { DestroyWindow(main_h()) };
 }
 
@@ -181,6 +182,7 @@ pub(super) fn save(ask: bool) -> bool {
     DOCS.with_borrow_mut(|all| all[CUR.get()] = d);
     send(e, EM_SETMODIFY, 0, 0);
     titles();
+    if picked { super::win11::opened(); }
     unsafe { KillTimer(main_h(), SAVE_TIMER) };
     persist_session();
     true
@@ -294,5 +296,5 @@ pub(super) fn open(p: PathBuf) {
     });
     titles();
     persist_session();
+    super::win11::opened();
 }
-
