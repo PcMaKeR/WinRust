@@ -36,9 +36,13 @@ pub(in crate::fly) fn save_pins(layout: &crate::start_pins::PinLayout) {
 fn resolved_pin_target(path: &str) -> String {
     let trimmed = path.trim();
     if trimmed.to_ascii_lowercase().ends_with(".lnk") {
-        let target = unsafe { crate::lnk_target(&wide(trimmed)) };
-        if !target.is_empty() {
-            return target.to_lowercase();
+        // Start search compares every pin with every app on a keystroke (sync_search_pins): a shortcut is opened once, as the
+        // catalog does (LNK_SEEN), not once per comparison: that froze Start for a second a letter
+        let mut seen = LNK_SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        let link = seen.get_or_insert_default().entry(wide(trimmed))
+            .or_insert_with_key(|w| { let mut args = false; (unsafe { read_link(w, Some(&mut args), None) }.to_lowercase(), args) });
+        if !link.0.is_empty() {
+            return link.0.clone();
         }
     }
     trimmed.to_lowercase()
@@ -297,3 +301,25 @@ pub(super) fn prune_gone_pins(folder_ids: &HashSet<String>) -> bool {
     true
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Start search checks every pin against every app on a keystroke: a shortcut is opened once, then served from memory.
+    #[test]
+    fn a_shortcut_is_opened_once() {
+        use windows::Win32::{System::Com::*, UI::Shell::{IShellLinkW, ShellLink}};
+        let lnk = std::env::temp_dir().join(format!("wr-pin-target-{}.lnk", std::process::id())).to_string_lossy().into_owned();
+        let exe = r"C:\Windows\System32\notepad.exe";
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let sl: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+            sl.SetPath(windows::core::PCWSTR(wide(exe).as_ptr())).unwrap();
+            windows::core::Interface::cast::<IPersistFile>(&sl).unwrap().Save(windows::core::PCWSTR(wide(&lnk).as_ptr()), true).unwrap();
+        }
+        assert_eq!(resolved_pin_target(&lnk), exe.to_lowercase());
+        std::fs::remove_file(&lnk).unwrap();
+        assert_eq!(resolved_pin_target(&lnk), exe.to_lowercase()); // the file is not read again
+        assert!(same_start_app(&lnk, exe));
+    }
+}
