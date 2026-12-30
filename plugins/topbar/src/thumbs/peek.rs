@@ -69,8 +69,24 @@ unsafe fn under_pointer(pv: HWND) -> Option<HWND> {
     inside.then(|| card_window(PV.with_borrow(|p| card_at(&p.rects, pt.x, pt.y))))
 }
 
+/// Our bars, dock, island and this popup (all topmost) stay in sight during the peek, as the Windows taskbar does.
+/// Marked here rather than where each is made: bars come and go with monitors and settings.
+unsafe fn keep_ours_in_sight() {
+    unsafe extern "system" fn each(w: HWND, _: LPARAM) -> i32 {
+        let mut pid = 0;
+        GetWindowThreadProcessId(w, &mut pid);
+        if pid == windows_sys::Win32::System::Threading::GetCurrentProcessId() && GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 {
+            let on: i32 = 1;
+            DwmSetWindowAttribute(w, windows_sys::Win32::Graphics::Dwm::DWMWA_EXCLUDED_FROM_PEEK as u32, (&raw const on).cast(), 4);
+        }
+        1
+    }
+    EnumWindows(Some(each), 0);
+}
+
 unsafe fn show(pv: HWND, w: HWND) {
     if let Some(activate) = api().filter(|_| enabled() && IsWindow(w) != 0) {
+        if ON.get().is_null() { keep_ours_in_sight(); }
         ON.set(w);
         activate(1, w, pv, 1, 0);
     }
