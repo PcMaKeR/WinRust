@@ -160,6 +160,7 @@ pub(crate) unsafe fn preview_open_on_bar(bar: HWND) -> bool {
 }
 
 pub(crate) unsafe fn hide_preview() {
+    super::peek::stop();
     let prev_bar = PV_BAR.get();
     let was_open = PV_BTN.get() != NONE || (!PVWND.get().is_null() && IsWindowVisible(PVWND.get()) != 0);
     if DRAG_CARD.take().is_some() && GetCapture() == PVWND.get() { ReleaseCapture(); }
@@ -244,6 +245,7 @@ pub(crate) unsafe extern "system" fn pv_proc(hwnd: HWND, msg: u32, wp: WPARAM, l
             if ON_X.replace(on_x) != on_x || old_sel != new_sel || old_mh != new_mh {
                 PV.with_borrow(|p| invalidate_cards(hwnd, &p.rects, &[old_sel, new_sel, old_mh.map(|m| m.0), new_mh.map(|m| m.0)]));
             }
+            super::peek::hover(hwnd, new_sel);
             // the bar animates the button of the card under the pointer
             let link = new_sel.and_then(|k| PV.with_borrow(|p| p.btns.get(k).copied())).unwrap_or(NONE);
             if PV_HOT.replace(link) != link {
