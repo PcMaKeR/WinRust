@@ -52,6 +52,7 @@ mod tests {
         assert_eq!(super::external_target(&d, None), Some(Target::Directory(text(&d))));
         assert_eq!(super::external_target(&d, Some("a.txt".into())), Some(Target::Select(text(&d.join("a.txt")))));
         for page in [super::THIS_PC, super::HOME] { assert_eq!(super::external_target(page.as_ref(), None), Some(Target::Default)); }
+        assert_eq!(super::external_target(r"\\nas".as_ref(), None), Some(Target::Directory(r"\\nas".into()))); // a computer: its shares
         assert_eq!(super::external_target(&std::env::current_exe().unwrap(), None), None); // an archive is a file
         assert_eq!(super::external_target(r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\phone".as_ref(), None), None);
     }

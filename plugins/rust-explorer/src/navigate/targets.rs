@@ -24,6 +24,7 @@ pub(crate) fn external_target(dir: &Path, name: Option<String>) -> Option<winrus
     use winrust_common::files::Target;
     if this_pc(dir) || is_home(dir) { return Some(Target::Default); }
     let text = |p: &Path| p.to_string_lossy().into_owned();
+    if name.is_none() && winrust_common::files::unc_server(&text(dir)).is_some() { return Target::directory(&text(dir)); } // \\server: its shares
     (dir.is_absolute() && dir.is_dir()).then(|| name.map_or_else(|| Target::Directory(text(dir)), |n| Target::Select(text(&dir.join(n)))))
 }
 

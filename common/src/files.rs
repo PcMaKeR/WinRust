@@ -11,6 +11,9 @@ pub enum Target {
 impl Target {
     pub fn directory(path: &str) -> Option<Self> {
         let path = path.trim().trim_matches('"');
+        if let Some(server) = unc_server(path) {
+            return Some(Self::Directory(format!(r"\\{server}"))); // no folder on disk: the file manager lists its shares
+        }
         let path = std::path::absolute(path).ok()?;
         path.is_dir().then(|| Self::Directory(path.to_string_lossy().into_owned()))
     }
@@ -67,6 +70,13 @@ impl Target {
         }
         crate::launch::executable_args(executable, &args)
     }
+}
+
+/// The computer of a bare `\\server` (or `//server\`), no share: Windows opens it in Explorer, not as a folder.
+pub fn unc_server(path: &str) -> Option<&str> {
+    const SEP: [char; 2] = ['\\', '/'];
+    let rest = path.strip_prefix(SEP)?.strip_prefix(SEP)?.trim_end_matches(SEP);
+    (!rest.is_empty() && !rest.starts_with(['?', '.']) && !rest.contains(SEP)).then_some(rest)
 }
 
 pub fn windows_explorer(exe: &str) -> bool {
@@ -181,6 +191,17 @@ mod tests {
         assert_eq!(Target::explorer_args(&format!("/e,\"{}\"", dir.display())), Some(Target::Directory(dir.to_string_lossy().into())));
         for address in ["shell:MyComputerFolder", "shell:ControlPanelFolder", "ms-settings:", "/factory,{1234} -Embedding"] {
             assert_eq!(Target::explorer_args(address), None);
+        }
+    }
+
+    #[test]
+    fn a_bare_server_is_a_folder_for_the_file_manager() {
+        for typed in [r"\\nas", r"\\nas\", "//nas/", r#""\\192.168.1.5""#] {
+            assert!(matches!(Target::directory(typed), Some(Target::Directory(d)) if d.starts_with(r"\\") && unc_server(&d).is_some()), "{typed}");
+        }
+        assert_eq!(Target::explorer_args(r"/e,\\nas"), Some(Target::Directory(r"\\nas".into())));
+        for other in [r"\\nas\share", r"\\?\C:\", r"\\.\pipe", r"\\", r"C:\nas", "nas"] {
+            assert_eq!(unc_server(other), None, "{other}");
         }
     }
 
