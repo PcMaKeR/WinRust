@@ -1,5 +1,6 @@
 //! Displays without a taskbar: the Display page of rust-settings picks them, topbar puts no bar there and keeps Explorer's own
-//! taskbar hidden there too. The main display always keeps its bar.
+//! taskbar hidden there too. The primary display and the one with topbar's main bar always keep their bar: the Display page
+//! offers no switch there.
 //! %APPDATA%\topbar-hidden-monitors.txt has one monitor per line: its device path ("\\?\DISPLAY#DEL4321#5&1a2b&0&UID4353#{e6f0..}"),
 //! which stays the same when the displays are rearranged, renumbered or made the main one. A listed display that becomes
 //! the main one keeps its bar and is without one again once another display is the main one.
@@ -63,6 +64,19 @@ fn set_hidden_at(f: &Path, key: &str, hidden: bool) -> io::Result<()> {
     }
 }
 
+/// What %APPDATA%\topbar-bar-monitor.txt (topbar's barmon.rs) says: the display with topbar's main bar. None when the file
+/// is missing or empty: the main bar is on the primary display.
+pub fn main_bar_choice() -> Option<String> {
+    let s = std::fs::read_to_string(PathBuf::from(std::env::var_os("APPDATA")?).join("topbar-bar-monitor.txt")).ok()?;
+    Some(s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// GDI display `gdi` (`\\.\DISPLAY2`) keeps its bar: it is the primary one, or the main bar is on it (`chosen`, from
+/// `main_bar_choice`). A chosen display that is not attached leaves the main bar on the primary one, as barmon.rs does.
+pub fn keeps_bar(gdi: &str, primary: bool, chosen: Option<&str>) -> bool {
+    primary || chosen == Some(gdi)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,6 +89,14 @@ mod tests {
         let l = with("", A, true);
         assert!(listed(&l, A) && listed(&l, &A.to_lowercase()) && !listed(&l, B));
         assert!(!listed("", A));
+    }
+
+    #[test]
+    fn a_display_with_the_main_bar_gets_no_switch() {
+        let (d1, d2) = (r"\\.\DISPLAY1", r"\\.\DISPLAY2");
+        assert!(keeps_bar(d1, false, Some(d1))); // the main bar on a display that is not the primary one
+        assert!(keeps_bar(d2, true, Some(d1))); // the primary one keeps its bar too
+        assert!(!keeps_bar(d2, false, Some(d1)) && !keeps_bar(d2, false, None) && !keeps_bar(d2, false, Some(r"\\.\DISPLAY9")));
     }
 
     #[test]

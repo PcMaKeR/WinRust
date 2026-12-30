@@ -91,9 +91,9 @@ pub fn monitor_names() -> Vec<String> {
     v
 }
 
-/// The monitor device path of the selected display (see `winrust_common::bar_displays`); None for the main display.
+/// The monitor device path of the selected display (see `winrust_common::bar_displays`); None for a display that keeps its bar.
 pub fn selected_key() -> Option<String> {
-    selected().filter(|s| !s.1).and_then(|s| winrust_common::bar_displays::monitor_key(&s.0))
+    selected().filter(|s| !winrust_common::bar_displays::keeps_bar(&name_text(&s.0), s.1, winrust_common::bar_displays::main_bar_choice().as_deref())).and_then(|s| winrust_common::bar_displays::monitor_key(&s.0))
 }
 
 /// Index of the display the rows act on.

@@ -106,7 +106,8 @@ thread_local! {
     static BAR_HERE: std::cell::Cell<Option<(std::time::Instant, usize, Option<bool>)>> = const { std::cell::Cell::new(None) };
 }
 
-/// The taskbar switch of the selected display: None (drawn disabled) on the main display, which always keeps its bar.
+/// The taskbar switch of the selected display: None (drawn disabled) on the main display and the one with topbar's main bar,
+/// which always keep their bar.
 pub(super) fn bar_here_on() -> Option<bool> {
     let sel = display::selected_index();
     if let Some(c) = BAR_HERE.get().filter(|c| c.1 == sel && c.0.elapsed().as_millis() < 500) {
