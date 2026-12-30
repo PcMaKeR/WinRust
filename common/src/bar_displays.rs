@@ -4,8 +4,9 @@
 //! %APPDATA%\topbar-hidden-monitors.txt has one monitor per line: its device path ("\\?\DISPLAY#DEL4321#5&1a2b&0&UID4353#{e6f0..}"),
 //! which stays the same when the displays are rearranged, renumbered or made the main one. A listed display that becomes
 //! the main one keeps its bar and is without one again once another display is the main one.
+//! %APPDATA%\topbar-bar-monitor.txt names the display with topbar's main bar by its monitor's device path as well.
 use std::{io, path::{Path, PathBuf}};
-use windows_sys::Win32::Graphics::Gdi::{DISPLAY_DEVICEW, EnumDisplayDevicesW};
+use windows_sys::Win32::Graphics::Gdi::{DISPLAY_DEVICE_ATTACHED_TO_DESKTOP, DISPLAY_DEVICEW, EnumDisplayDevicesW};
 
 fn file() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("topbar-hidden-monitors.txt"))
@@ -64,11 +65,42 @@ fn set_hidden_at(f: &Path, key: &str, hidden: bool) -> io::Result<()> {
     }
 }
 
-/// What %APPDATA%\topbar-bar-monitor.txt (topbar's barmon.rs) says: the display with topbar's main bar. None when the file
-/// is missing or empty: the main bar is on the primary display.
+/// What %APPDATA%\topbar-bar-monitor.txt (topbar's barmon.rs) says: the display with topbar's main bar, as the GDI name it
+/// has now. The file holds its monitor's device path (`main_bar_entry`), or a GDI name an older build wrote, which comes back
+/// as it is. None when the file is missing or empty: the main bar is on the primary display.
 pub fn main_bar_choice() -> Option<String> {
     let s = std::fs::read_to_string(PathBuf::from(std::env::var_os("APPDATA")?).join("topbar-bar-monitor.txt")).ok()?;
-    Some(s.trim().to_string()).filter(|s| !s.is_empty())
+    let s = s.trim();
+    (!s.is_empty()).then(|| if s.starts_with(r"\\?\") { gdi_for(s, &attached()) } else { s.to_string() })
+}
+
+/// What topbar-bar-monitor.txt gets for GDI display `gdi`: its monitor's device path, which stays when Windows numbers the
+/// displays anew (after a restart, back from a remote session), else `gdi` itself.
+pub fn main_bar_entry(gdi: &str) -> String {
+    monitor_key(&gdi.encode_utf16().chain([0]).collect::<Vec<u16>>()).unwrap_or_else(|| gdi.to_string())
+}
+
+/// The GDI name of the display among `displays` (GDI name, its monitor's device path) that shows monitor `key`; `key` itself
+/// when none does (unplugged, a remote session): no display has that name, so the main bar is on the primary one.
+fn gdi_for(key: &str, displays: &[(String, Option<String>)]) -> String {
+    displays.iter().find(|d| d.1.as_deref().is_some_and(|k| k.eq_ignore_ascii_case(key))).map_or(key, |d| d.0.as_str()).to_string()
+}
+
+/// Every display attached to the desktop: its GDI name and its monitor's device path.
+fn attached() -> Vec<(String, Option<String>)> {
+    let mut out = vec![];
+    for i in 0.. {
+        let mut dd: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
+        dd.cb = size_of::<DISPLAY_DEVICEW>() as u32;
+        if unsafe { EnumDisplayDevicesW(std::ptr::null(), i, &mut dd, 0) } == 0 {
+            break;
+        }
+        if dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP != 0 {
+            let n = dd.DeviceName.iter().position(|&c| c == 0).unwrap_or(dd.DeviceName.len());
+            out.push((String::from_utf16_lossy(&dd.DeviceName[..n]), monitor_key(&dd.DeviceName)));
+        }
+    }
+    out
 }
 
 /// GDI display `gdi` (`\\.\DISPLAY2`) keeps its bar: it is the primary one, or the main bar is on it (`chosen`, from
@@ -97,6 +129,21 @@ mod tests {
         assert!(keeps_bar(d1, false, Some(d1))); // the main bar on a display that is not the primary one
         assert!(keeps_bar(d2, true, Some(d1))); // the primary one keeps its bar too
         assert!(!keeps_bar(d2, false, Some(d1)) && !keeps_bar(d2, false, None) && !keeps_bar(d2, false, Some(r"\\.\DISPLAY9")));
+    }
+
+    #[test]
+    fn the_main_bar_monitor_is_found_after_windows_renumbers_the_displays() {
+        let (d1, d2) = (r"\\.\DISPLAY1".to_string(), r"\\.\DISPLAY2".to_string());
+        assert_eq!(gdi_for(A, &[(d1.clone(), Some(B.into())), (d2.clone(), Some(A.into()))]), d2); // after a restart
+        assert_eq!(gdi_for(A, &[(d1.clone(), Some(A.into())), (d2.clone(), Some(B.into()))]), d1); // back from a remote session
+        assert_eq!(gdi_for(&A.to_lowercase(), &[(d1.clone(), None), (d2.clone(), Some(A.into()))]), d2);
+        assert_eq!(gdi_for(A, &[(d1, Some(B.into())), (d2, None)]), A); // not attached: barmon falls back to the primary one
+    }
+
+    #[test]
+    fn a_display_without_a_monitor_path_is_stored_by_its_gdi_name() {
+        assert_eq!(main_bar_entry(r"\\.\DISPLAY99"), r"\\.\DISPLAY99");
+        assert_eq!(main_bar_entry(A), A); // a device path names no display: style/screens.rs then finds no main one either
     }
 
     #[test]

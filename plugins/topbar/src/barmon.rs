@@ -1,5 +1,6 @@
-//! topbar: which monitor hosts the main bar. `topbar-bar-monitor.txt` holds its GDI name (e.g. `\\.\DISPLAY2`);
-//! absent or empty = the primary monitor. What used to mean "the primary monitor" reads the rectangle from here.
+//! topbar: which monitor hosts the main bar. `topbar-bar-monitor.txt` holds its monitor's device path, read back as the GDI
+//! name it has now (e.g. `\\.\DISPLAY2`; `winrust_common::bar_displays::main_bar_choice`); absent or empty = the primary
+//! monitor. What used to mean "the primary monitor" reads the rectangle from here.
 use super::*;
 use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, HMONITOR, MONITORINFOEXW, MonitorFromRect};
 
@@ -12,11 +13,9 @@ pub(crate) fn file() -> PathBuf {
     appdata_file("topbar-bar-monitor.txt")
 }
 
-/// The display name stored for the main bar; None means the primary monitor.
+/// The GDI name of the display chosen for the main bar; None means the primary monitor.
 pub(crate) fn chosen() -> Option<String> {
-    let s = std::fs::read_to_string(file()).ok()?;
-    let s = s.trim().to_string();
-    (!s.is_empty()).then_some(s)
+    winrust_common::bar_displays::main_bar_choice()
 }
 
 fn device_name(mi: &MONITORINFOEXW) -> String {
@@ -62,9 +61,10 @@ pub(crate) fn with_others<R>(f: impl FnOnce(&[[i32; 4]]) -> R) -> R {
     OTHERS.with_borrow(|o| f(o))
 }
 
-/// Stores the chosen monitor (its GDI name, "" = primary), reads it back and tells the bar to place itself again.
+/// Stores the chosen monitor (its GDI name, "" = primary; the file gets its monitor's device path), reads it back and tells
+/// the bar to place itself again.
 pub(crate) fn set_chosen(dev: &str) {
-    let _ = if dev.is_empty() { winrust_common::user_fs::remove_file(file()) } else { winrust_common::user_fs::write(file(), dev) };
+    let _ = if dev.is_empty() { winrust_common::user_fs::remove_file(file()) } else { winrust_common::user_fs::write(file(), winrust_common::bar_displays::main_bar_entry(dev)) };
     apply();
     unsafe {
         crate::apply_main_scale(crate::main_bar_scale());

@@ -134,7 +134,7 @@ pub fn bar_screens() -> Vec<(usize, String)> {
     if bar_file("topbar-primary-only.txt").is_some() {
         return Vec::new();
     }
-    let chosen = bar_file("topbar-bar-monitor.txt").unwrap_or_default();
+    let chosen = crate::bar_displays::main_bar_choice().unwrap_or_default();
     let name: Vec<u16> = chosen.trim().encode_utf16().chain([0]).collect();
     let main = if name.len() > 1 { crate::bar_displays::monitor_key(&name) } else { None };
     let all: Vec<_> = crate::live_wallpaper::displays().into_iter().map(|d| (d.key, d.rect)).collect();

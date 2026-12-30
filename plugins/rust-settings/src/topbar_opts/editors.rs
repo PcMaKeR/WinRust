@@ -33,7 +33,7 @@ pub(super) fn island_opacity_index(raw: u32) -> Option<usize> {
         Some(pct) => st::OPACITIES.iter().position(|&v| v == pct).map(|i| i + 1),
     }
 }
-/// The GDI name of the display with the main bar (topbar's barmon.rs); no file = always the main monitor.
+/// The display with the main bar (`winrust_common::bar_displays::main_bar_choice`); no file = always the main monitor.
 const BAR_MONITOR_FILE: &str = "topbar-bar-monitor.txt";
 
 fn display_devices() -> Vec<String> {
@@ -148,7 +148,7 @@ pub(super) fn extra_choices(id: u8) -> Option<(Vec<String>, Option<usize>)> {
         33 => {
             let mut labels = vec![t!("Основной монитор", "Main monitor", ar: "الشاشة الرئيسية", ja: "メイン モニター", pt: "Monitor principal", zh: "主显示器", cs: "Hlavní monitor", es: "Monitor principal", de: "Hauptmonitor", fr: "Écran principal", tr: "Ana ekran", tw: "主要顯示器", ko: "주 모니터", uk: "Основний монітор", pl: "Główny monitor").into()];
             labels.extend(display::monitor_names());
-            let stored = appdata_dir().and_then(|d| std::fs::read_to_string(d.join(BAR_MONITOR_FILE)).ok()).unwrap_or_default();
+            let stored = winrust_common::bar_displays::main_bar_choice().unwrap_or_default();
             Some((labels, Some(bar_monitor_index(&stored, &display_devices()))))
         }
         36 => Some((["80%", "100%", "125%", "150%", "180%"].into_iter().map(Into::into).collect(), ISLAND_SIZE_VALS.iter().position(|&v| v == read_opt(ISLAND_SIZE_FILE)))),
@@ -164,7 +164,7 @@ pub(super) fn extra_choose(id: u8, i: usize) -> bool {
         31 => if i == 0 { write_opt(ISLAND_OPACITY_FILE, 0, 0); } else if let Some(&v) = st::OPACITIES.get(i - 1) { write_opt(ISLAND_OPACITY_FILE, encode_island_opacity(Some(v)), 0); },
         33 => {
             if let Some(f) = appdata_dir().map(|d| d.join(BAR_MONITOR_FILE)) {
-                let _ = match bar_monitor_text(i, &display_devices()) { Some(d) => std::fs::write(f, d), None => std::fs::remove_file(f) };
+                let _ = match bar_monitor_text(i, &display_devices()) { Some(d) => std::fs::write(f, winrust_common::bar_displays::main_bar_entry(d)), None => std::fs::remove_file(f) };
             }
             reload_topbar(0);
         }
