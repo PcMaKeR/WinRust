@@ -1,18 +1,20 @@
 //! The jump lists are read on a thread of their own. Browsers started with a temporary profile leave one file each, so the
 //! folder can hold thousands, and an icon may be on a drive that does not
 //! answer. The bar waits `WAIT` for a list and no longer: a late one is there the next time the menu opens.
-use super::{Group, parse};
+use super::{Group, file_of, parse};
 use std::{cell::RefCell, collections::HashMap, ffi::OsString, path::{Path, PathBuf}, sync::{OnceLock, mpsc::{Receiver, Sender, SyncSender, channel, sync_channel}}, time::{Duration, Instant, SystemTime}};
 
 const WAIT: Duration = Duration::from_millis(200);
 
 struct Ask {
     exe: String,
+    aumid: String,
     reply: SyncSender<Vec<Group>>,
 }
 
-/// The jump list of `exe` (lower case, a full path): the present one if it is found within `WAIT`, else the last one shown.
-pub(super) fn ask(exe: &str) -> Vec<Group> {
+/// The jump list of app id `aumid`, or else of `exe` (lower case, a full path): the present one if it is found within
+/// `WAIT`, else the last one shown.
+pub(super) fn ask(exe: &str, aumid: &str) -> Vec<Group> {
     static WORKER: OnceLock<Sender<Ask>> = OnceLock::new();
     thread_local! { static SHOWN: RefCell<HashMap<String, Vec<Group>>> = RefCell::new(HashMap::new()); }
     let worker = WORKER.get_or_init(|| {
@@ -21,16 +23,17 @@ pub(super) fn ask(exe: &str) -> Vec<Group> {
         tx
     });
     let (reply, answer) = sync_channel(1);
-    let _ = worker.send(Ask { exe: exe.to_string(), reply });
+    let _ = worker.send(Ask { exe: exe.to_string(), aumid: aumid.to_string(), reply });
+    let key = format!("{aumid}|{exe}");
     match answer.recv_timeout(WAIT) {
         Ok(groups) => {
             SHOWN.with_borrow_mut(|m| {
                 if m.len() >= 128 { m.clear(); }
-                m.insert(exe.to_string(), groups.clone());
+                m.insert(key, groups.clone());
             });
             groups
         }
-        Err(_) => SHOWN.with_borrow(|m| m.get(exe).cloned()).unwrap_or_default(),
+        Err(_) => SHOWN.with_borrow(|m| m.get(&key).cloned()).unwrap_or_default(),
     }
 }
 
@@ -43,7 +46,7 @@ fn serve(rx: &Receiver<Ask>) {
         // only the newest menu is still open
         while let Ok(newer) = rx.try_recv() { ask = newer; }
         index.refresh();
-        let found = index.find(&ask.exe, || { next = rx.try_recv().ok(); next.is_some() });
+        let found = if ask.aumid.is_empty() { index.find(&ask.exe, || { next = rx.try_recv().ok(); next.is_some() }) } else { Some(index.by_id(&ask.aumid)) };
         if let Some(groups) = found { let _ = ask.reply.try_send(groups); }
         // the rest of the folder, while no menu asks
         while next.is_none() && index.read_one() { next = rx.try_recv().ok(); }
@@ -104,6 +107,20 @@ impl Index {
         if self.unread >= self.files.len() { return false; }
         self.read(self.unread);
         true
+    }
+
+    /// The groups of the file of app id `aumid`, as Windows shows them: none when it has no file.
+    fn by_id(&mut self, aumid: &str) -> Vec<Group> {
+        let name = OsString::from(file_of(aumid));
+        let Ok(changed) = std::fs::metadata(self.dir.join(&name)).and_then(|m| m.modified()) else { return vec![] };
+        let key = format!("id:{}", aumid.to_lowercase());
+        if let Some((n, c, groups)) = self.last.get(&key) && (n, c) == (&name, &changed) {
+            return groups.clone();
+        }
+        let groups: Vec<Group> = std::fs::read(self.dir.join(&name)).ok().and_then(|d| parse(&d)).unwrap_or_default().into_iter().filter(|g| !g.items.is_empty()).collect();
+        if self.last.len() >= 128 { self.last.clear(); }
+        self.last.insert(key, (name, changed, groups.clone()));
+        groups
     }
 
     /// The groups of the newest file whose links start `exe`. None: given up, because `stop` said so.
@@ -206,7 +223,7 @@ mod tests {
         let exe = std::env::var("JUMP_EXE").unwrap_or_else(|_| r"c:\windows\system32\none-such.exe".into());
         for _ in 0..3 {
             let t = Instant::now();
-            let n = super::super::for_exe(&exe).len();
+            let n = super::super::for_app(&exe, "").len();
             println!("{n} groups in {:?}", t.elapsed());
             assert!(t.elapsed() < WAIT * 3);
             std::thread::sleep(Duration::from_millis(1500));

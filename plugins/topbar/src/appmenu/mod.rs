@@ -89,9 +89,11 @@ pub(super) unsafe fn app_menu_on(hwnd: HWND, h: i32, on: Option<(i32, HWND, bool
     // the app's own jump list, as on the Windows taskbar: its categories ("Recently closed"), then its tasks ("New
     // incognito window" in Brave or Chrome)
     let jexe = if !exe.is_empty() { exe.clone() } else if !lnk.is_empty() && manager.is_none() { lnk_target(&wide(&lnk)) } else { String::new() };
+    // by the button's app id, as Windows finds it ("MSEdge"): the window's own, else the pin's
+    let aumid = wins.first().map(|&w| win_aumid(w)).filter(|id| !id.is_empty()).or_else(|| pin.and_then(|p| PINS.with_borrow(|v| v.get(p).map(|x| x.aumid.clone())))).unwrap_or_default();
     let mut jumps: Vec<_> = Vec::new();
-    if !jexe.is_empty() {
-        for g in jump::for_exe(&jexe) {
+    if !jexe.is_empty() || !aumid.is_empty() {
+        for g in jump::for_app(&jexe, &aumid) {
             let caption = g.name.clone().unwrap_or_else(|| t!("Задачи", "Tasks", ar: "المهام", ja: "タスク", pt: "Tarefas", zh: "任务", es: "Tareas", de: "Aufgaben", fr: "Tâches", tr: "Görevler", tw: "工作", ko: "작업", uk: "Завдання", pl: "Zadania").to_string());
             let head = fly::MItem::head(caption);
             items.push((if items.is_empty() { head } else { head.sep() }, A::Caption));

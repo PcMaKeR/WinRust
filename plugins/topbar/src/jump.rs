@@ -55,10 +55,24 @@ fn dir() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("APPDATA")?).join(r"Microsoft\Windows\Recent\CustomDestinations"))
 }
 
-/// The jump list of the app started by `exe` (a full path), newest file first when several match. Empty when it has none.
-pub fn for_exe(exe: &str) -> Vec<Group> {
+/// The jump list of the app with id `aumid`, as Windows finds it; without an id, that of the app started by `exe` (a full
+/// path), newest file first when several match. Empty when it has none.
+pub fn for_app(exe: &str, aumid: &str) -> Vec<Group> {
     let exe = exe.trim().trim_matches('"').to_lowercase();
-    if exe.ends_with(".exe") { worker::ask(&exe) } else { vec![] }
+    if exe.ends_with(".exe") || !aumid.is_empty() { worker::ask(&exe, aumid) } else { vec![] }
+}
+
+/// The name Windows gives the jump list file of app id `aumid`: CRC-64 (Jones polynomial, reflected) of the upper-case id
+/// in UTF-16. Found by the id, not by the exe: browsers started with a temporary profile leave files that start the same
+/// exe, and Edge's "New window" from such a file opened that profile, ungrouped.
+fn file_of(aumid: &str) -> String {
+    let up: String = aumid.chars().map(|c| { let mut u = c.to_uppercase(); match (u.next(), u.next()) { (Some(x), None) => x, _ => c } }).collect();
+    let crc = up.encode_utf16().flat_map(u16::to_le_bytes).fold(u64::MAX, |mut crc, b| {
+        crc ^= b as u64;
+        for _ in 0..8 { crc = if crc & 1 != 0 { (crc >> 1) ^ 0x92C6_4265_D321_39A4 } else { crc >> 1 }; }
+        crc
+    });
+    format!("{crc:016x}.customDestinations-ms")
 }
 
 fn u32_at(d: &[u8], o: usize) -> Option<u32> {
@@ -235,6 +249,13 @@ mod tests {
     }
 
     #[test]
+    fn files_are_named_as_windows_names_them() {
+        assert_eq!(file_of("MSEdge"), "ccba5a5986c77e43.customDestinations-ms");
+        assert_eq!(file_of("msedge"), file_of("MSEdge"));
+        assert_eq!(file_of("Microsoft.Windows.Explorer"), "f01b4d95cf55d32a.customDestinations-ms");
+    }
+
+    #[test]
     fn variables_are_replaced_once() {
         let own = format!("WINRUST_EXPAND_{}", std::process::id());
         unsafe { std::env::set_var(&own, format!("a%{own}%")) };
@@ -303,18 +324,19 @@ mod tests {
         assert!(!mentions(b"anything", ""));
     }
 
-    /// The jump list of the app in JUMP_EXE (a full path) on this machine, and how long reading it takes: run with
-    /// --ignored --nocapture.
+    /// The jump list of the app in JUMP_EXE (a full path) or with id JUMP_AUMID on this machine, and how long reading it
+    /// takes: run with --ignored --nocapture.
     #[test]
     #[ignore]
     fn real_jump_lists() {
         unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED); }
         let exe = std::env::var("JUMP_EXE").unwrap_or_else(|_| r"C:\Windows\explorer.exe".into());
+        let id = std::env::var("JUMP_AUMID").unwrap_or_default();
         let t = std::time::Instant::now();
-        let groups = for_exe(&exe);
+        let groups = for_app(&exe, &id);
         println!("{} groups in {:?}", groups.len(), t.elapsed());
         let t = std::time::Instant::now();
-        let again = for_exe(&exe).len();
+        let again = for_app(&exe, &id).len();
         println!("again, nothing changed: {again} groups in {:?}", t.elapsed());
         for g in groups {
             println!("[{}]", g.name.as_deref().unwrap_or("tasks"));
