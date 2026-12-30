@@ -14,13 +14,13 @@ use windows_sys::Win32::{
         Authorization::{GetSecurityInfo, SE_FILE_OBJECT},
         DACL_SECURITY_INFORMATION, GetAce, IsWellKnownSid, OWNER_SECURITY_INFORMATION, PSID, WinBuiltinAdministratorsSid, WinLocalSystemSid,
     },
-    Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT},
+    Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE},
 };
 
 /// Opens the file or folder at `path` when `trusted` accepts its owner and access list, else "access denied". The check is made
-/// on the handle that is returned, so nothing can be swapped in between; a link is refused, not followed.
-fn open_if(path: &Path, trusted: fn(PSID, *const ACL) -> bool) -> io::Result<File> {
-    let file = OpenOptions::new().read(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).open(path)?;
+/// on the handle that is returned, so nothing can be swapped in between; a link is refused, not followed. `share`: FILE_SHARE_*.
+fn open_if(path: &Path, share: u32, trusted: fn(PSID, *const ACL) -> bool) -> io::Result<File> {
+    let file = OpenOptions::new().read(true).share_mode(share).custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).open(path)?;
     if file.metadata()?.file_type().is_symlink() {
         return Err(io::Error::from_raw_os_error(5));
     }
@@ -58,12 +58,17 @@ fn only_admins_write(owner: PSID, dacl: *const ACL) -> bool {
 
 /// `path` belongs to Administrators or SYSTEM: an elevated program made it. Others may still be allowed to write to it.
 pub fn admin_owned(path: &Path) -> bool {
-    open_if(path, |owner, _| is_admin(owner)).is_ok()
+    open_if(path, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, |owner, _| is_admin(owner)).is_ok()
 }
 
 /// Opens a file or folder that only administrators can have written, for reading; "access denied" when others could have.
 pub fn open_admin_only(path: &Path) -> io::Result<File> {
-    open_if(path, only_admins_write)
+    open_admin_only_shared(path, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+}
+
+/// `open_admin_only`, while others may do with the file only what `share` (FILE_SHARE_*) allows.
+pub fn open_admin_only_shared(path: &Path, share: u32) -> io::Result<File> {
+    open_if(path, share, only_admins_write)
 }
 
 #[cfg(test)]

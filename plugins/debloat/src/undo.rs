@@ -9,7 +9,7 @@ use std::{
     path::Path,
 };
 use winrust_common::{
-    journal::trust::open_admin_only,
+    journal::trust::open_admin_only_shared,
     reg, t, tf,
     tweaks::{TELEMETRY_TASKS, bg_regs, ntfs_regs, vbs_regs},
 };
@@ -210,11 +210,12 @@ pub(crate) fn undo_file(path: &Path, restore: impl FnMut(UndoEntry<'_>) -> bool)
 }
 
 /// `undo_file` for an undo file that only administrators can have written: everyone may create files in ProgramData, and an older
-/// debloat left its folder open. The file is judged first, as it stands: locking the folder changes the file's rights too.
+/// debloat left its folder open. The file is judged first, as it stands (locking the folder changes the file's rights too), and held
+/// unshared until the folder is locked: when `undo_file` opens it again, only an administrator could have put another in its place.
 pub(crate) fn undo_trusted(path: &Path, restore: impl FnMut(UndoEntry<'_>) -> bool) -> Result<(), String> {
-    match open_admin_only(path).and_then(|_| lock_dir(path.parent().unwrap())) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => undo_journal(path, Err(e), restore),
-        _ => undo_file(path, restore),
+    match open_admin_only_shared(path, 0).and_then(|_held| lock_dir(path.parent().unwrap())) {
+        Ok(()) => undo_file(path, restore),
+        Err(e) => undo_journal(path, Err(e), restore), // no file too: nothing is opened again
     }
 }
 
