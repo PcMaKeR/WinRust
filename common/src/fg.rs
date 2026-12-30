@@ -15,7 +15,7 @@ use windows_sys::Win32::{
     UI::{
         Input::KeyboardAndMouse::SetFocus,
         WindowsAndMessaging::{
-            BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsHungAppWindow, SMTO_ABORTIFHUNG, SW_RESTORE, SendMessageTimeoutW, SetForegroundWindow, ShowWindow, SwitchToThisWindow,
+            BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, SMTO_ABORTIFHUNG, SW_RESTORE, SendMessageTimeoutW, SetForegroundWindow, ShowWindow, SwitchToThisWindow,
         },
     },
 };
@@ -95,6 +95,11 @@ impl Drop for NoTransitions {
     }
 }
 
+/// SW_RESTORE takes a maximized window out of maximized; a minimized one that was maximized comes back maximized anyway.
+fn needs_restore(iconic: bool) -> bool {
+    iconic
+}
+
 /// Restores a minimized window and brings it to the front. `SwitchToThisWindow` is what Alt+Tab uses: it activates and
 /// restores in one step, but it returns before the window is actually in front, so the caller used to follow it with
 /// `force()` at once. Here the restore is confirmed first, and `force` is only the fallback for a window that stays behind.
@@ -104,7 +109,7 @@ pub fn force_restore(h: HWND) {
     }
     let _no_transitions = NoTransitions::new(h);
     unsafe {
-        ShowWindow(h, SW_RESTORE);
+        if needs_restore(IsIconic(h) != 0) { ShowWindow(h, SW_RESTORE); }
         SwitchToThisWindow(h, 1);
         // the activation is asynchronous: wait for it, but never for more than ~120 ms (a window that is still starting)
         for _ in 0..12 {
@@ -127,7 +132,7 @@ pub fn force_restore_async(h: HWND) {
     }
     let _no_transitions = NoTransitions::new(h);
     unsafe {
-        ShowWindow(h, SW_RESTORE);
+        if needs_restore(IsIconic(h) != 0) { ShowWindow(h, SW_RESTORE); }
         SwitchToThisWindow(h, 1);
         if GetForegroundWindow() != h {
             force(h);
@@ -146,7 +151,13 @@ pub fn take_foreground(h: HWND) {
 
 #[cfg(test)]
 mod tests {
-    use super::should_attach;
+    use super::{needs_restore, should_attach};
+
+    #[test]
+    fn only_a_minimized_window_gets_sw_restore() {
+        assert!(needs_restore(true));
+        assert!(!needs_restore(false)); // a maximized window stays maximized
+    }
 
     #[test]
     fn wm_force_is_a_private_message() {
