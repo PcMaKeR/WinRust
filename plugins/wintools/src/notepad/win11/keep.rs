@@ -93,7 +93,7 @@ fn here(t: &LoadedTab) -> Option<usize> {
 /// The tabs saved in `dir` are added after those of this window; `front` becomes the one that was in front there. False: something
 /// could not be read, and none is added.
 fn add(dir: &Path, front: &mut Option<usize>) -> bool {
-    let Some(saved) = load_session_in(dir).filter(|s| !s.busy) else { return false };
+    let Some(saved) = load_session_in(dir).filter(|s| !s.incomplete) else { return false };
     RESTORING.set(true);
     for (i, t) in saved.tabs.into_iter().enumerate() {
         if t.path.is_none() && t.text.as_deref() == Some("") {

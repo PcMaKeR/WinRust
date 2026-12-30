@@ -3,14 +3,14 @@ use super::*;
 use super::start_pins_ui::visible_pin_count;
 use windows::{
     Win32::UI::{
-        Shell::{BHID_SFUIObject, CMINVOKECOMMANDINFO, CMF_NORMAL, GCS_VERBA, IContextMenu, IShellItem, SEE_MASK_NOASYNC, SHCreateItemFromParsingName},
+        Shell::{BHID_SFUIObject, CMINVOKECOMMANDINFO, CMF_NORMAL, GCS_VERBA, IContextMenu, IShellItem, SHCreateItemFromParsingName},
         WindowsAndMessaging::HMENU as Menu,
     },
     core::{PCSTR, PSTR},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum LaunchVerb {
+enum LaunchVerb {
     Admin,
     DifferentUser,
 }
@@ -21,18 +21,6 @@ impl LaunchVerb {
             Self::Admin => windows::core::w!("runas"),
             Self::DifferentUser => windows::core::w!("runasuser"),
         }
-    }
-
-    /// What asks the helper for it (see `Launcher::launch_with`).
-    fn flag(self) -> &'static str {
-        match self {
-            Self::Admin => "--admin",
-            Self::DifferentUser => "--other-user",
-        }
-    }
-
-    pub(crate) fn of(flag: &str) -> Option<Self> {
-        [Self::Admin, Self::DifferentUser].into_iter().find(|v| v.flag() == flag)
     }
 }
 
@@ -57,6 +45,7 @@ pub(crate) fn diff_user_label() -> &'static str {
 pub(crate) enum Launcher {
     File(Vec<u16>),
     Terminal(&'static str, String),
+    /// The verb of a Store app, and the `shell:` address it was found under.
     Packaged(IContextMenu, usize, String),
 }
 
@@ -123,7 +112,7 @@ impl Launcher {
         program.then(|| Self::File(wide(launch)))
     }
 
-    pub(super) fn for_app(path: Vec<u16>, text: &str) -> Option<Self> {
+    pub(crate) fn for_app(path: Vec<u16>, text: &str) -> Option<Self> {
         if text.is_empty() || text.starts_with(GROUP) { return None; }
         if !text.starts_with("shell:") { return Some(Self::File(path)); }
         let id = text.strip_prefix(r"shell:AppsFolder\")?;
@@ -155,63 +144,58 @@ impl Launcher {
         self.launch_with(LaunchVerb::DifferentUser);
     }
 
-    /// An elevated bar's own `runas` starts the app without a question, and any program of the user can change what a shortcut
-    /// in Start or a pin points at, or what the verb of a program runs. So `topbar --admin` or `--other-user` asks with the
-    /// user's token: Windows then shows its prompt.
     fn launch_with(self, verb: LaunchVerb) {
         close();
-        if !winrust_common::proc::elevated() {
-            return self.run(verb);
-        }
-        let (app, args) = match &self {
-            Self::File(path) => (wstr_of(path), ""),
-            Self::Terminal(family, args) => (format!(r"shell:AppsFolder\{family}!App"), args.as_str()),
-            Self::Packaged(_, _, app) => (app.clone(), ""),
-        };
-        unsafe { AllowSetForegroundWindow(u32::MAX) }; // ASFW_ANY: the prompt has to come to the front
-        if let Ok(exe) = std::env::current_exe() {
-            winrust_common::launch::executable_args(&exe, &[verb.flag(), &app, args]);
-        }
-    }
-
-    /// The other half of `launch_with`, in the helper. false = the app cannot be started that way.
-    pub(crate) fn ask(verb: LaunchVerb, app: &str, args: &str) -> bool {
-        match Self::for_app(wide(app), app) {
-            Some(Self::Terminal(family, _)) => Self::Terminal(family, args.to_string()).run(verb),
-            Some(app) => app.run(verb),
-            None => return false,
-        }
-        true
-    }
-
-    fn run(self, verb: LaunchVerb) {
         unsafe {
-            match self {
+            let (path, args) = match self {
                 Self::Terminal(family, args) => {
-                    if let Some(dir) = package_dir(family) {
-                        let path = wide(&dir.join("wt.exe").to_string_lossy());
-                        let args = wide(if args.is_empty() { "-w new" } else { &args });
-                        ShellExecuteW(null_mut(), verb.verb().as_ptr(), path.as_ptr(), args.as_ptr(), null(), SW_SHOWNORMAL);
-                    }
+                    let Some(dir) = package_dir(family) else { return };
+                    let args = if args.is_empty() { "-w new".into() } else { args };
+                    (dir.join("wt.exe").to_string_lossy().into_owned(), args)
                 }
-                Self::File(path) => {
-                    ShellExecuteW(null_mut(), verb.verb().as_ptr(), path.as_ptr(), null(), null(), SW_SHOWNORMAL);
-                }
-                Self::Packaged(menu, offset, _) if verb == LaunchVerb::Admin => {
-                    // Numeric command offsets belong to the same IContextMenu that supplied the verb.
-                    let info = CMINVOKECOMMANDINFO {
-                        cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32,
-                        fMask: SEE_MASK_NOASYNC, // the helper ends right after this
-                        lpVerb: PCSTR(offset as *const u8),
-                        nShow: SW_SHOWNORMAL,
-                        ..Default::default()
-                    };
-                    let _ = menu.InvokeCommand(&info);
-                }
-                Self::Packaged(..) => {}
+                Self::File(path) => (wstr(&path), String::new()),
+                Self::Packaged(_, _, path) => (path, String::new()),
+            };
+            match verb {
+                LaunchVerb::Admin => crate::elevate::runas(&path, &args),
+                LaunchVerb::DifferentUser => run_as_other_user(&path, &args),
             }
         }
     }
+
+    /// The `--runas` copy's part for a Store app (see `elevate`).
+    pub(crate) unsafe fn invoke_packaged(address: &str) {
+        let Some(Self::Packaged(menu, offset, _)) = Self::for_app(wide(address), address) else { return };
+        // Numeric command offsets belong to the same IContextMenu that supplied the verb.
+        let info = CMINVOKECOMMANDINFO {
+            cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32,
+            fMask: 0x100, // CMIC_MASK_NOASYNC: this process ends right after
+            lpVerb: PCSTR(offset as *const u8),
+            nShow: SW_SHOWNORMAL,
+            ..Default::default()
+        };
+        let _ = unsafe { menu.InvokeCommand(&info) };
+    }
+}
+
+/// What an elevated bar asks its helper for "Run as different user" (see `run_as_other_user`).
+pub(crate) const OTHER_USER: &str = "--other-user";
+
+/// "Run as different user". Any program of the user can change what the verb of a program runs, and an elevated bar would run
+/// that with its admin rights: there a copy of the bar with the user's token calls the verb (`topbar --other-user`).
+unsafe fn run_as_other_user(path: &str, args: &str) {
+    if !winrust_common::proc::elevated() {
+        return other_user_here(path, args);
+    }
+    AllowSetForegroundWindow(u32::MAX); // ASFW_ANY: the prompt has to come to the front
+    if let Ok(me) = std::env::current_exe() {
+        winrust_common::launch::executable_args(&me, &[OTHER_USER, path, args]);
+    }
+}
+
+/// The verb itself: in the helper (never asking another one, with UAC off it is elevated too) and in a bar without admin rights.
+pub(crate) unsafe fn other_user_here(path: &str, args: &str) {
+    ShellExecuteW(null_mut(), LaunchVerb::DifferentUser.verb().as_ptr(), wide(path).as_ptr(), wide(args).as_ptr(), null(), SW_SHOWNORMAL);
 }
 
 fn chord(ctrl: bool, shift: bool, other: bool) -> bool { ctrl && shift && !other }
@@ -255,7 +239,8 @@ pub(crate) fn start_admin_key(msg: &MSG) -> bool {
         },
         _ => None,
     };
-    let Some(app) = index.and_then(|i| APPS.lock().unwrap().get(i).cloned()) else { return true };
+    // This common App/Fav branch must not elevate an entry added only by pinned search.
+    let Some(app) = index.and_then(|i| APPS.lock().unwrap().get(i).filter(|a| a.admin_eligible()).cloned()) else { return true };
     if let Some(admin) = Launcher::for_app(app.path, &app.path_str) {
         admin.launch();
     }
@@ -287,14 +272,6 @@ mod tests {
             Launcher::Packaged(..) => String::new(),
         };
         assert_eq!([pick(&[preview, stable]), pick(&[preview]), pick(&[])], [stable.to_string(), preview.to_string(), i18n::launch::system_program("powershell")]);
-    }
-
-    #[test]
-    fn the_helper_knows_each_verb_by_its_flag() {
-        for verb in [LaunchVerb::Admin, LaunchVerb::DifferentUser] {
-            assert_eq!(LaunchVerb::of(verb.flag()), Some(verb));
-        }
-        assert_eq!(LaunchVerb::of("--run"), None);
     }
 
     #[test]

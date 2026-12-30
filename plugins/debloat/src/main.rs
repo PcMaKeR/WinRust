@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn undo_replays_nothing_from_a_file_that_others_could_have_written() {
         let path = env::temp_dir().join(format!("winrust-planted-undo-{}", std::process::id()));
-        let undo = || undo_journal(&path, read_trusted(&path), |_| panic!("unexpected restore"));
+        let undo = || undo_trusted(&path, |_| panic!("unexpected restore"));
         fs::write(&path, "svc|DiagTrack|disabled\n").unwrap();
         assert!(undo().is_err());
         fs::remove_file(&path).unwrap();

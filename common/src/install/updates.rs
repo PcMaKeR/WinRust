@@ -234,8 +234,10 @@ fn parse_manifest_http_response(ok: bool, stdout: &str, stderr: &str) -> Result<
 pub fn latest_stable_version() -> Result<String, String> {
     if !RELEASES_FIT_CPU { return Err(no_release_for_cpu()); }
     let url = format!("{RELEASE_BASE}/latest/download/manifest.txt");
-    let out = crate::launch::output_as_user(&crate::launch::system_program("curl.exe"), &["-q", "-sSL", "--proto", "=https", "--proto-redir", "=https", "--retry", "1", "--max-time", "15", "-w", "\n__HTTP__%{http_code}", &url])
-        .map_err(|e| friendly_update_error(&e.to_string()))?;
+    let mut args = vec!["-q", "-sSL", "--proto", "=https", "--proto-redir", "=https", "--retry", "1", "--max-time", "15", "-w", "\n__HTTP__%{http_code}", &url];
+    let proxy = crate::proxy::curl_args();
+    args.extend(proxy.iter().map(String::as_str));
+    let out = crate::launch::output_as_user(&crate::launch::system_program("curl.exe"), &args).map_err(|e| friendly_update_error(&e.to_string()))?;
     parse_manifest_http_response(out.status.success(), &String::from_utf8_lossy(&out.stdout), &String::from_utf8_lossy(&out.stderr))
 }
 

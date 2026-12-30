@@ -107,7 +107,7 @@ pub fn fetch(url: &str) -> Option<String> {
     use std::os::windows::process::CommandExt;
     // -q first: no .curlrc from the user's profile; -g: no {a,b} / [1-9] globbing; no redirects: both would reach hosts a mod
     // did not declare
-    let o = std::process::Command::new(crate::launch::system_program("curl.exe")).args(["-q", "-fsSLg", "--max-redirs", "0", "--max-time", "15", "--proto", "=https", "--proto-redir", "=https", url]).creation_flags(0x0800_0000).output().ok()?;
+    let o = std::process::Command::new(crate::launch::system_program("curl.exe")).args(["-q", "-fsSLg", "--max-redirs", "0", "--max-time", "15", "--proto", "=https", "--proto-redir", "=https", url]).args(crate::proxy::curl_args()).creation_flags(0x0800_0000).output().ok()?;
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
@@ -115,7 +115,7 @@ pub fn fetch(url: &str) -> Option<String> {
 /// release starts with, and only to HTTPS: the caller compares the bytes with a pinned SHA-256.
 pub fn fetch_bytes(url: &str) -> Option<Vec<u8>> {
     use std::os::windows::process::CommandExt;
-    let o = std::process::Command::new(crate::launch::system_program("curl.exe")).args(["-q", "-fsSLg", "--max-redirs", "5", "--max-time", "120", "--proto", "=https", "--proto-redir", "=https", url]).creation_flags(0x0800_0000).output().ok()?;
+    let o = std::process::Command::new(crate::launch::system_program("curl.exe")).args(["-q", "-fsSLg", "--max-redirs", "5", "--max-time", "120", "--proto", "=https", "--proto-redir", "=https", url]).args(crate::proxy::curl_args()).creation_flags(0x0800_0000).output().ok()?;
     o.status.success().then_some(o.stdout)
 }
 

@@ -1,5 +1,5 @@
 //! What the find card does to the text, and what is told about it.
-use super::super::{codec::{place_after, replace_all}, moves, state::*};
+use super::super::{actions::apply_replacement, moves, replace::Plan, state::*};
 use super::{find_card, plain, status};
 use crate::{gui::*, richedit::*};
 use windows_sys::Win32::UI::Controls::Dialogs::{FR_DOWN, FR_MATCHCASE};
@@ -45,22 +45,15 @@ pub fn all() {
     }
     let e = edit();
     let old = plain(e);
-    let (new, n) = replace_all(&old, &what, &with, CASE.get());
+    let too_large = || status::say(t!("Результат замены слишком велик. Текст не изменён.", "The replacement result is too large. The text is unchanged.", ar: "نتيجة الاستبدال كبيرة جدًا. لم يتغير النص.", ja: "置換結果が大きすぎます。テキストは変更されていません。", pt: "O resultado da substituição é muito grande. O texto não foi alterado.", zh: "替换结果过大。文本未更改。", cs: "Výsledek nahrazení je příliš velký. Text nebyl změněn.", ko: "바꾸기 결과가 너무 큽니다. 텍스트가 변경되지 않았습니다.", tw: "取代結果過大。文字未變更。", uk: "Результат заміни завеликий. Текст не змінено.", es: "El resultado del reemplazo es demasiado grande. El texto no se ha modificado.", fr: "Le résultat du remplacement est trop volumineux. Le texte reste inchangé.", de: "Das Ergebnis der Ersetzung ist zu groß. Der Text wurde nicht geändert.", tr: "Değiştirme sonucu çok büyük. Metin değişmedi.", pl: "Wynik zamiany jest zbyt duży. Tekst nie został zmieniony."));
+    // counted and sized before anything changes: one replacement of everything, so one Ctrl+Z takes it all back
+    let Some(plan) = Plan::new(&old, &what, &with, CASE.get()) else { return too_large() };
+    let n = plan.count;
     if n == 0 {
         return found(None, false);
     }
-    let (mut sel, mut view): (CHARRANGE, POINT) = unsafe { std::mem::zeroed() };
-    send(e, EM_EXGETSEL, 0, &mut sel as *mut _ as isize);
-    send(e, EM_GETSCROLLPOS, 0, &mut view as *mut _ as isize);
-    // one replacement of everything, so one Ctrl+Z takes it all back
-    send(e, EM_SETSEL, 0, -1);
-    send(e, EM_REPLACESEL, 1, w(&new).as_ptr() as isize);
-    invalidate_place();
-    // it leaves the caret after the last letter of the file: back to the place the user was at
-    let at = place_after(&old, sel.cpMin as usize, &what, &with, CASE.get());
-    send(e, EM_SETSEL, at, at as isize);
-    send(e, EM_SETSCROLLPOS, 0, &view as *const _ as isize);
-    send(e, EM_SCROLLCARET, 0, 0);
-    titles();
+    if apply_replacement(e, &plan).is_none() {
+        return too_large();
+    }
     status::say(&tf!("Заменено: {n}", "{n} replaced", ar: "تم استبدال {n}", ja: "{n} 件を置換しました", pt: "{n} substituídos", zh: "已替换 {n} 处", cs: "Nahrazeno: {n}", ko: "{n}개 바꿈", tw: "已取代 {n} 處", uk: "Замінено: {n}", es: "{n} reemplazos", fr: "{n} remplacement(s)", de: "{n} ersetzt", tr: "{n} öğe değiştirildi", pl: "Zamieniono: {n}"));
 }

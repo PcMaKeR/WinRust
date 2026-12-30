@@ -72,9 +72,10 @@ pub(crate) unsafe fn fix_msix_pin(lnk: &[u16], target: &str) -> Option<String> {
     }
     let new = new.to_string_lossy().to_lowercase();
     let sl: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
-    sl.cast::<IPersistFile>().ok()?.Load(PCWSTR(lnk.as_ptr()), STGM(0)).ok()?;
+    let pf = sl.cast::<IPersistFile>().ok()?;
+    pf.Load(PCWSTR(lnk.as_ptr()), STGM(0)).ok()?;
     sl.SetPath(PCWSTR(wide(&new).as_ptr())).ok()?;
-    save_lnk(&sl, std::path::Path::new(&wstr_of(lnk)))?;
+    crate::pins::save_link(&sl, std::path::Path::new(&wstr_of(lnk))).ok()?;
     Some(new)
 }
 
@@ -110,7 +111,7 @@ pub(crate) unsafe fn save_pin_order() {
         let line = if k.0.is_empty() { std::path::Path::new(&wstr_of(&x.lnk)).file_name().unwrap_or_default().to_string_lossy().into_owned() } else { crate::pins::key_line(&k) };
         format!("{line}\n")
     }).collect());
-    let _ = std::fs::write(pin_order_file(), text);
+    let _ = winrust_common::user_fs::write(pin_order_file(), text);
 }
 
 /// What makes two pins the same app: the target exe and its arguments, or the app id of a Store app (no file target).

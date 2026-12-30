@@ -105,9 +105,9 @@ mod huffman;
 mod inflate;
 mod made;
 pub use made::Made;
+pub(crate) mod mark;
 mod names;
 mod out;
-pub(crate) use out::Zone;
 mod pick;
 pub use pick::size_of;
 mod read;
@@ -118,7 +118,9 @@ use deflate::{deflate, CHUNK};
 use inflate::{copy_match, inflate};
 pub use read::{list_dir, safe_path, split_zip, dos_to_filetime, extract, extract_some, extract_some_with};
 pub(crate) use write::set_mtime;
-pub use write::{Prepared, prepare, Writer, dos_time};
+pub use write::{Prepared, prepare_bytes, Writer, dos_time};
+#[cfg(test)]
+pub use write::prepare;
 #[cfg(test)]
 use names::{CP437_HIGH, decode_name};
 
@@ -305,31 +307,6 @@ mod tests {
         assert!(extract(&d.join("bomb.zip"), &d.join("out"), |_| {}, |_| true).is_err());
         assert!(fs::metadata(d.join("out/a.bin")).unwrap().len() < 2 << 20, "stopped soon after the size it gave");
         assert!(out::room(&d.join("not/there/yet"), 1).is_ok() && out::room(&d, u64::MAX).is_err());
-        let _ = fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn what_comes_out_of_a_downloaded_archive_is_marked_too() {
-        let d = tmp("zone");
-        let zone = |p: PathBuf| fs::read_to_string(format!("{}:Zone.Identifier", p.display())).ok();
-        fs::write(d.join("f"), sample(5_000, 9)).unwrap();
-        set_mtime(&d.join("f"), UNIX_EPOCH + Duration::from_secs(1_600_000_000));
-        let mut w = Writer::new(fs::File::create(d.join("o.zip")).unwrap());
-        for n in ["dir/a.txt", "b.exe"] {
-            w.add_prepared(prepare(n.into(), &d.join("f")).unwrap()).unwrap();
-        }
-        w.finish().unwrap();
-        let mark = "[ZoneTransfer]\r\nZoneId=3\r\n";
-        for (out, want) in [("plain", None), ("marked", Some(mark.to_string()))] {
-            if want.is_some() { fs::write(d.join("o.zip:Zone.Identifier"), mark).unwrap(); }
-            extract(&d.join("o.zip"), &d.join(out), |_| {}, |_| true).unwrap();
-            for n in ["dir/a.txt", "b.exe"] {
-                let f = d.join(out).join(n);
-                assert_eq!(fs::read(&f).unwrap(), sample(5_000, 9), "{out}/{n}");
-                assert_eq!(fs::metadata(&f).unwrap().modified().unwrap(), UNIX_EPOCH + Duration::from_secs(1_600_000_000), "{out}/{n}");
-                assert_eq!(zone(f), want, "{out}/{n}");
-            }
-        }
         let _ = fs::remove_dir_all(&d);
     }
 

@@ -1,4 +1,4 @@
-use super::{moves, print::print};
+use super::{moves, print::print, replace::Plan};
 use super::session::{enabled as session_enabled, on_session_sync, persist_session, schedule_save, toggle_restore_session};
 use super::state::*;
 use super::tabs::{WM_SHOW_ME, close_all, close_tab, new_tab, open, open_request, save, switch};
@@ -12,6 +12,24 @@ use windows_sys::Win32::{
     },
 };
 use winrust_common::t;
+
+pub(super) fn apply_replacement(e: HWND, plan: &Plan<'_>) -> Option<()> {
+    let (mut sel, mut view): (CHARRANGE, POINT) = unsafe { std::mem::zeroed() };
+    send(e, EM_EXGETSEL, 0, &mut sel as *mut _ as isize);
+    send(e, EM_GETSCROLLPOS, 0, &mut view as *mut _ as isize);
+    let (new, at) = plan.build(sel.cpMin as usize)?;
+    // one replacement of everything, so one Ctrl+Z takes it all back
+    send(e, EM_SETSEL, 0, -1);
+    send(e, EM_REPLACESEL, 1, new.as_ptr() as isize);
+    invalidate_place();
+    // it leaves the caret after the last letter of the file: back to the place the user was at
+    send(e, EM_SETSEL, at, at as isize);
+    send(e, EM_SETSCROLLPOS, 0, &view as *const _ as isize);
+    send(e, EM_SCROLLCARET, 0, 0);
+    titles();
+    Some(())
+}
+
 pub(super) fn choose_font() {
     let mut lf: LOGFONTW = FACE.with_borrow(|f| *f).unwrap_or_else(|| {
         let mut lf: LOGFONTW = unsafe { std::mem::zeroed() };

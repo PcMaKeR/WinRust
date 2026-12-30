@@ -1,6 +1,6 @@
 use crate::catalog::{DEF_DIRS, DEF_PROCS, Group, STEAM_DIR, UPD_TASKS, WINGET_TASK, regs, services, upd_services};
 use crate::probe::{
-    hosts_path, lock_dir, ps, psq, read_hosts, reg_set, run, starts_with_any, strip_block, task_enabled, undo_path,
+    hosts_path, lock_dir, ps, psq, read_hosts, reg_set, run, starts_with_any, strip_block, undo_path,
     write_hosts,
 };
 use std::{
@@ -13,6 +13,8 @@ use winrust_common::{
     reg, t, tf,
     tweaks::{TELEMETRY_TASKS, bg_regs, ntfs_regs, vbs_regs},
 };
+
+mod task;
 
 /// The left-margin marker of an undo line: eight columns in every language.
 fn restored(ok: bool) -> &'static str {
@@ -139,9 +141,7 @@ pub(crate) fn restore_entry(entry: UndoEntry<'_>) -> bool {
         UndoEntry::Registry { key, value, previous } => {
             previous.parse().is_ok_and(|data| reg_set(key, value, data))
         }
-        UndoEntry::EnableTask(name) => {
-            run("schtasks.exe", &["/change", "/tn", name, "/enable"]).0 || task_enabled(name) == Some(true) || task_is_missing(name, ps)
-        }
+        UndoEntry::EnableTask(name) => task::enable(name),
         UndoEntry::DeleteTask(name) => {
             run("schtasks.exe", &["/delete", "/tn", name, "/f"]).0 || task_is_missing(name, ps)
         }
@@ -196,16 +196,29 @@ pub(crate) fn undo_journal(path: &Path, read: io::Result<String>, mut restore: i
     Ok(())
 }
 
-/// The text of an undo file that only administrators can have written: everyone may create files in ProgramData, and an older
+/// Keep the journal open through replay and deletion. FILE_SHARE_DELETE allows the
+/// final remove_file, but neither an Apply writer nor a second Undo reader can enter.
+pub(crate) fn undo_file(path: &Path, restore: impl FnMut(UndoEntry<'_>) -> bool) -> Result<(), String> {
+    use std::{io::Read, os::windows::fs::OpenOptionsExt};
+    let mut file = match fs::File::options().read(true).share_mode(4).open(path) {
+        Ok(file) => file,
+        Err(e) => return undo_journal(path, Err(e), restore),
+    };
+    let mut text = String::new();
+    let read = file.read_to_string(&mut text).map(|_| text);
+    undo_journal(path, read, restore)
+}
+
+/// `undo_file` for an undo file that only administrators can have written: everyone may create files in ProgramData, and an older
 /// debloat left its folder open. The file is judged first, as it stands: locking the folder changes the file's rights too.
-pub(crate) fn read_trusted(path: &Path) -> io::Result<String> {
-    let file = open_admin_only(path)?;
-    lock_dir(path.parent().unwrap())?;
-    io::read_to_string(file)
+pub(crate) fn undo_trusted(path: &Path, restore: impl FnMut(UndoEntry<'_>) -> bool) -> Result<(), String> {
+    match open_admin_only(path).and_then(|_| lock_dir(path.parent().unwrap())) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => undo_journal(path, Err(e), restore),
+        _ => undo_file(path, restore),
+    }
 }
 
 pub(crate) fn undo(g: Group) -> Result<(), String> {
-    let path = undo_path(g);
-    undo_journal(&path, read_trusted(&path), restore_entry)
+    undo_trusted(&undo_path(g), restore_entry)
 }
 

@@ -214,8 +214,8 @@ fn unpack(archive: &Path, out: &Path, names: Option<&[String]>, total: impl FnOn
     made.add(out);
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
     total(size);
-    let zone = Zone::of(archive);
     let mut dirs = vec![];
+    let mark = super::mark::of(archive);
     for (name, e) in entries {
         let Some(path) = safe_path(out, &name)? else { continue };
         if name.ends_with('/') || name.ends_with('\\') {
@@ -241,7 +241,7 @@ fn unpack(archive: &Path, out: &Path, names: Option<&[String]>, total: impl FnOn
         }
         let damaged = || format!("{name}: {}", winrust_common::t!("Данные повреждены (не совпадает контрольная сумма или размер)", "the data is damaged (checksum or size differs)", ar: "البيانات تالفة (يختلف المجموع الاختباري أو الحجم)", zh: "数据已损坏（校验和或大小不符）", tw: "資料已損毀（總和檢查碼或大小不符）", ja: "データが破損しています（チェックサムまたはサイズが不一致）", pt: "Dados danificados (soma de verificação ou tamanho incorreto)", cs: "Poškozená data (nesouhlasí kontrolní součet nebo velikost)", es: "Datos dañados (suma de comprobación o tamaño distinto)", de: "Daten beschädigt (Prüfsumme oder Größe weicht ab)", fr: "Données endommagées (somme de contrôle ou taille incorrecte)", tr: "Veri bozuk (sağlama toplamı veya boyut farklı)", ko: "데이터 손상(체크섬 또는 크기 불일치)", uk: "Дані пошкоджено (контрольна сума або розмір не збігається)", pl: "dane są uszkodzone (inna suma kontrolna lub rozmiar)"));
         let mut w = BufWriter::with_capacity(1 << 20, fs::File::create(&path).map_err(ctx)?);
-        zone.mark(&path); // before the content: a file that turns out damaged stays on the disk too
+        if let Some(m) = &mark { super::mark::put(&path, m); } // before set_modified: it changes the time
         let src = io::BufReader::with_capacity(1 << 16, (&mut f).take(e.csize));
         let (crc, size) = match e.method {
             0 => {

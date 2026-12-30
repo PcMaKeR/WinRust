@@ -2,17 +2,18 @@
 //! (split out of main.rs; shares its items through `super::*`).
 
 use super::*;
-use winrust_common::launch::as_plain_user;
 
 
 mod relaunch;
 pub(crate) use relaunch::{pin_relaunch, relaunch_of};
 mod args;
-pub(crate) use args::proc_args;
+pub(crate) use args::pin_window;
 mod load;
 mod store;
 pub(crate) use store::{pin_store_app, store_window_id};
 pub(crate) use load::{key_line, load_pins};
+mod watch;
+pub(crate) use watch::{rescan_if_changed, seed};
 use load::{unpinned_file, real_dir};
 #[cfg(test)]
 use load::{arrange_pins, in_pin_folder, order_rank, unique_by_key};
@@ -97,7 +98,7 @@ fn list_manager(file: &std::path::Path, unpin: bool) -> bool {
     }
     let mut text: String = text.lines().filter(|l| *l != file_manager::UNPINNED).map(|l| format!("{l}\n")).collect();
     if unpin { text.push_str(file_manager::UNPINNED); text.push('\n'); }
-    as_plain_user(|| file.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(file, text).is_ok()).unwrap_or(false)
+    file.parent().is_some_and(|d| winrust_common::user_fs::create_dir_all(d).is_ok()) && winrust_common::user_fs::write(file, text).is_ok()
 }
 
 /// Adds an app to the unpinned list, unless the list cannot be read: writing it would forget every other unpinned app.
@@ -105,7 +106,7 @@ fn list_unpinned(file: &std::path::Path, key: &(String, String)) {
     let Ok(mut t) = winrust_common::style::read_or_missing(file) else { return };
     t.push_str(&key_line(key));
     t.push('\n');
-    let _ = as_plain_user(|| std::fs::write(file, t));
+    let _ = winrust_common::user_fs::write(file, t);
 }
 
 pub(super) unsafe fn unpin(i: usize) {
@@ -120,12 +121,12 @@ pub(super) unsafe fn unpin(i: usize) {
     // remembered, or the next start would bring it back from the Windows taskbar's list
     let key = pin_key(&p.lnk);
     if !key.0.is_empty() {
-        let _ = as_plain_user(|| std::fs::create_dir_all(appdata_file("topbar-taskband")));
+        let _ = winrust_common::user_fs::create_dir_all(appdata_file("topbar-taskband"));
         list_unpinned(&unpinned_file(), &key);
     }
     let lnk = PathBuf::from(String::from_utf16_lossy(&p.lnk[..n]));
     if lnk.parent().is_some_and(real_dir) {
-        let _ = as_plain_user(|| std::fs::remove_file(lnk));
+        let _ = winrust_common::user_fs::remove_file(lnk);
     }
     DestroyIcon(p.icon);
 }
@@ -142,24 +143,22 @@ pub(super) unsafe fn lnk_args(lnk: &[u16]) -> String {
     .unwrap_or_default()
 }
 
-/// Writes the shortcut `sl` to `file` with the user's rights: `IPersistFile::Save` would use the bar's own (see `as_plain_user`).
-pub(crate) unsafe fn save_lnk(sl: &IShellLinkW, file: &std::path::Path) -> Option<()> {
-    use windows::Win32::{System::Com::{IPersistStream, STREAM_SEEK_CUR, STREAM_SEEK_SET}, UI::Shell::SHCreateMemStream};
-    let stream = SHCreateMemStream(None)?;
-    sl.cast::<IPersistStream>().ok()?.Save(&stream, true).ok()?;
-    let mut len = 0;
-    stream.Seek(0, STREAM_SEEK_CUR, Some(&mut len)).ok()?;
-    stream.Seek(0, STREAM_SEEK_SET, None).ok()?;
-    let mut data = vec![0u8; len as usize];
-    stream.Read(data.as_mut_ptr().cast(), data.len() as u32, None).ok().ok()?;
-    as_plain_user(|| std::fs::write(file, data).ok()).flatten()
-}
-
 /// The pin of a shortcut just put in the pin folder, with the app id it carries, as `load_pin_files` reads it at the next start.
 unsafe fn new_pin(lnk: Vec<u16>, exe: &str, args: String, file_manager: bool) -> Pin {
     let aumid = lnk_aumid(&lnk).to_lowercase();
     let icon = lnk_icon(&lnk, exe);
     Pin { lnk, target: exe.to_string(), args, aumid, icon, file_manager }
+}
+
+/// Writes the shortcut `sl` to `file`, which may be there already.
+pub(crate) unsafe fn save_link(sl: &IShellLinkW, file: &std::path::Path) -> windows::core::Result<()> {
+    let pf: IPersistFile = sl.cast()?;
+    let mut saved = Ok(());
+    let done = winrust_common::user_fs::write_by(file, |p| {
+        saved = pf.Save(PCWSTR(wide(&p.to_string_lossy()).as_ptr()), true);
+        saved.is_ok()
+    });
+    if done { Ok(()) } else { saved.and(Err(windows::Win32::Foundation::E_ACCESSDENIED.into())) }
 }
 
 /// A free name: two pins of one exe with different arguments (two browser profiles) must not overwrite each other.
@@ -171,7 +170,7 @@ fn free_pin_file(name: &str) -> Option<PathBuf> {
 fn forget_unpinned(key: &(String, String)) {
     let line = key_line(key);
     if let Ok(t) = std::fs::read_to_string(unpinned_file()) {
-        let _ = as_plain_user(|| std::fs::write(unpinned_file(), t.lines().filter(|l| *l != line).map(|l| format!("{l}\n")).collect::<String>()));
+        let _ = winrust_common::user_fs::write(unpinned_file(), t.lines().filter(|l| *l != line).map(|l| format!("{l}\n")).collect::<String>());
     }
 }
 
@@ -200,10 +199,10 @@ pub(super) unsafe fn pin_exe(path: &str, args: &str) {
     }
     let stem = std::path::Path::new(if is_lnk || manager.is_none() { path } else { exe }).file_stem().unwrap_or_default().to_string_lossy().to_string();
     let name: String = stem.chars().enumerate().map(|(i, c)| if i == 0 { c.to_ascii_uppercase() } else { c }).collect();
-    let _ = as_plain_user(|| std::fs::create_dir_all(pin_dir()));
+    let _ = winrust_common::user_fs::create_dir_all(pin_dir());
     let Some(file) = free_pin_file(&name) else { return };
     let lnk = wide(&file.to_string_lossy());
-    let ok = if is_lnk && as_plain_user(|| std::fs::copy(path, &file).is_ok()).unwrap_or(false) {
+    let ok = if is_lnk && winrust_common::user_fs::copy(path, &file).is_ok() {
         Some(())
     } else {
         (|| -> Option<()> {
@@ -212,7 +211,7 @@ pub(super) unsafe fn pin_exe(path: &str, args: &str) {
             if !args.is_empty() {
                 sl.SetArguments(PCWSTR(wide(&args).as_ptr())).ok()?;
             }
-            save_lnk(&sl, &file)
+            save_link(&sl, &file).ok()
         })()
     };
     if ok.is_some() {
@@ -324,22 +323,6 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_shortcut_keeps_its_target_and_arguments() {
-        let file = std::env::temp_dir().join(format!("topbar-save-lnk-{}.lnk", std::process::id()));
-        let (exe, args) = (winrust_common::launch::system_program("explorer.exe"), r#"--profile-directory="Profile 1""#);
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            let sl: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
-            sl.SetPath(PCWSTR(wide(&exe).as_ptr())).unwrap();
-            sl.SetArguments(PCWSTR(wide(args).as_ptr())).unwrap();
-            save_lnk(&sl, &file).unwrap();
-            let lnk = wide(&file.to_string_lossy());
-            assert_eq!((lnk_target(&lnk), lnk_args(&lnk)), (exe.to_lowercase(), args.to_string()));
-        }
-        let _ = std::fs::remove_file(file);
-    }
-
-    #[test]
     fn a_dropped_shortcut_keeps_its_app_id() {
         use windows::{core::GUID, Win32::{Foundation::PROPERTYKEY, System::Com::StructuredStorage::PROPVARIANT, UI::Shell::PropertiesSystem::IPropertyStore}};
         let dir = std::env::temp_dir().join(format!("winrust-pin-id-{}", std::process::id()));
@@ -357,7 +340,7 @@ mod tests {
                     ps.SetValue(&key, &PROPVARIANT::from(id)).unwrap();
                     ps.Commit().unwrap();
                 }
-                sl.cast::<IPersistFile>().unwrap().Save(PCWSTR(lnk.as_ptr()), true).unwrap();
+                save_link(&sl, std::path::Path::new(&wstr_of(&lnk))).unwrap();
                 let pin = new_pin(lnk, &exe, String::new(), false);
                 DestroyIcon(pin.icon);
                 assert_eq!(pin.aumid, id.to_lowercase(), "{name}");

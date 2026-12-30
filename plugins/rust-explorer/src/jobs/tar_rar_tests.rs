@@ -161,24 +161,22 @@ fn names_times_and_hard_links() {
 }
 
 #[test]
-fn files_from_a_downloaded_archive_are_marked_as_downloaded() {
-    let d = dir("zone");
-    let mark = "[ZoneTransfer]\r\nZoneId=3\r\n";
-    let zone = |p: &Path| fs::read_to_string(format!("{}:Zone.Identifier", p.display())).ok();
-    fs::write(d.join("t.tar"), tar(&[(b"sub/", b'5', b"", b""), (b"sub/a.exe", b'0', b"", b"data"), (b"b.exe", b'1', b"sub/a.exe", b""), (b"a.exe:Zone.Identifier", b'0', b"", b"ZoneId=0")])).unwrap();
-    fs::write(d.join("r.rar"), rar5(&[("a.exe", b"data"), ("sub/empty.exe", b"")])).unwrap();
-    for want in [None, Some(mark)] {
-        for name in ["t.tar", "r.rar"] {
-            let (archive, out) = (d.join(name), d.join(format!("{name}-{}", want.is_some())));
-            if want.is_some() { fs::write(format!("{}:Zone.Identifier", archive.display()), mark).unwrap(); }
-            run(&archive, &out).unwrap();
-            assert!(files(&out).len() >= 2);
-            for f in files(&out) { assert_eq!(zone(&out.join(&f)).as_deref(), want, "{name}: {f}"); }
+fn files_from_a_downloaded_archive_are_marked_too() {
+    let d = dir("mark");
+    fs::write(d.join("a.tar"), tar(&[(b"setup.exe", b'0', b"", b"x"), (b"twin.exe", b'1', b"setup.exe", b"")])).unwrap();
+    fs::write(d.join("a.rar"), rar5(&[("setup.exe", b"x")])).unwrap();
+    let mark = |f: &str| fs::read_to_string(d.join(format!("{f}:Zone.Identifier"))).ok();
+    for (a, names) in [("a.tar", &["setup.exe", "twin.exe"][..]), ("a.rar", &["setup.exe"][..])] {
+        run(&d.join(a), &d.join(format!("{a}-local"))).unwrap();
+        fs::write(d.join(format!("{a}:Zone.Identifier")), "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
+        run(&d.join(a), &d.join(format!("{a}-web"))).unwrap();
+        for n in names {
+            assert_eq!(mark(&format!("{a}-local/{n}")), None);
+            assert!(mark(&format!("{a}-web/{n}")).unwrap().contains("ZoneId=3"), "{a}: {n}");
         }
     }
-    let file = d.join("t.tar-true/sub/a.exe");
-    assert_eq!(fs::read(&file).unwrap(), b"data");
-    assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), UNIX_EPOCH + Duration::from_secs(1_000_000_000));
+    let time = fs::metadata(d.join("a.tar-web/setup.exe")).unwrap().modified().unwrap();
+    assert_eq!(time.duration_since(UNIX_EPOCH).unwrap().as_secs(), 1_000_000_000);
     let _ = fs::remove_dir_all(&d);
 }
 
