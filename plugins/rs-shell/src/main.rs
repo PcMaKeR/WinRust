@@ -76,7 +76,7 @@ fn main() {
             println!("{}", winrust_common::t!("done: normal shell at the next sign-in", "done: normal shell at the next sign-in", ar: "تم: الواجهة العادية عند تسجيل الدخول التالي", tr: "tamam: bir sonraki oturum açışta normal kabuk", tw: "已完成。下次登入時會還原 Windows 原有的桌面介面。", uk: "готово: звичайна оболонка під час наступного входу", es: "hecho: shell normal al iniciar sesión la próxima vez", de: "Fertig: normale Shell bei der nächsten Anmeldung", pl: "gotowe: zwykła powłoka przy następnym logowaniu"));
             0
         }
-        _ => { eprintln!("{}", winrust_common::t!("usage: rs-shell [--enable | --disable | --dry-run]", "usage: rs-shell [--enable | --disable | --dry-run]", ar: "الاستخدام: rs-shell [--enable | --disable | --dry-run]", tw: "用法：rs-shell [--enable | --disable | --dry-run]", uk: "використання: rs-shell [--enable | --disable | --dry-run]", es: "uso: rs-shell [--enable | --disable | --dry-run]", de: "Verwendung: rs-shell [--enable | --disable | --dry-run]", pl: "użycie: rs-shell [--enable | --disable | --dry-run]")); 2 }
+        _ => { eprintln!("{}", winrust_common::t!("usage: rs-shell [--enable | --disable | --dry-run]", "usage: rs-shell [--enable | --disable | --dry-run]", ar: "الاستخدام: rs-shell [--enable | --disable | --dry-run]", tw: "用法：rs-shell [--enable | --disable | --dry-run]", uk: "використання: rs-shell [--enable | --disable | --dry-run]", es: "uso: rs-shell [--enable | --disable | --dry-run]", de: "Verwendung: rs-shell [--enable | --disable | --dry-run]", tr: "kullanım: rs-shell [--enable | --disable | --dry-run]", pl: "użycie: rs-shell [--enable | --disable | --dry-run]")); 2 }
     };
     std::process::exit(code);
 }
